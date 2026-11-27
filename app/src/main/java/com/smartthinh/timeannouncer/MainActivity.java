@@ -122,6 +122,15 @@ public class MainActivity extends Activity {
     private Thread downloadThread;
     private volatile boolean isDownloadCancelled = false;
 
+    // Time format feature
+    public static final String PREF_TIME_FORMAT = "time_format";
+    public static final String TIME_FORMAT_SYSTEM = "system";
+    public static final String TIME_FORMAT_12H = "12h";
+    public static final String TIME_FORMAT_24H = "24h";
+
+    private Button btnTimeFormat;
+    private String selectedTimeFormat = TIME_FORMAT_SYSTEM;
+
     // Language and About buttons
     private Button btnLanguage;
     private Button btnAbout;
@@ -237,6 +246,7 @@ public class MainActivity extends Activity {
         btnAlarmList = findViewById(R.id.btnAlarmList);
         btnTimerList = findViewById(R.id.btnTimerList);
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate);
+        btnTimeFormat = findViewById(R.id.btnTimeFormat);
         btnLanguage = findViewById(R.id.btnLanguage);
         btnAbout = findViewById(R.id.btnAbout);
 
@@ -366,6 +376,9 @@ public class MainActivity extends Activity {
         // Automatically check for updates in background on app launch
         checkForUpdates(false);
 
+        // Button "Time format"
+        btnTimeFormat.setOnClickListener(v -> showTimeFormatDialog());
+
         // Button "Language" (above About button)
         btnLanguage.setOnClickListener(v -> showLanguageDialog());
 
@@ -435,6 +448,7 @@ public class MainActivity extends Activity {
         } else {
             btnCustomVoice.setVisibility(View.GONE);
         }
+        updateTimeFormatButtonText();
     }
 
     private int countSelectedHours() {
@@ -1386,6 +1400,65 @@ public class MainActivity extends Activity {
         }
     }
 
+    public static boolean is24HourMode(Context context) {
+        SharedPreferences prefs = getSafeSharedPreferences(context);
+        String format = prefs.getString(PREF_TIME_FORMAT, TIME_FORMAT_SYSTEM);
+        if (TIME_FORMAT_12H.equals(format)) {
+            return false;
+        } else if (TIME_FORMAT_24H.equals(format)) {
+            return true;
+        } else {
+            return android.text.format.DateFormat.is24HourFormat(context);
+        }
+    }
+
+    private void updateTimeFormatButtonText() {
+        if (btnTimeFormat == null) return;
+        String label;
+        if (TIME_FORMAT_12H.equals(selectedTimeFormat)) {
+            label = getString(R.string.time_format_12h);
+        } else if (TIME_FORMAT_24H.equals(selectedTimeFormat)) {
+            label = getString(R.string.time_format_24h);
+        } else {
+            label = getString(R.string.time_format_system);
+        }
+        btnTimeFormat.setText(getString(R.string.btn_time_format_prefix, label));
+    }
+
+    private void showTimeFormatDialog() {
+        String[] options = {
+                getString(R.string.time_format_12h),
+                getString(R.string.time_format_24h),
+                getString(R.string.time_format_system)
+        };
+
+        int currentIndex;
+        if (TIME_FORMAT_12H.equals(selectedTimeFormat)) {
+            currentIndex = 0;
+        } else if (TIME_FORMAT_24H.equals(selectedTimeFormat)) {
+            currentIndex = 1;
+        } else {
+            currentIndex = 2; // Default is System default
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.dialog_time_format_title))
+                .setSingleChoiceItems(options, currentIndex, (dialog, which) -> {
+                    if (which == 0) {
+                        selectedTimeFormat = TIME_FORMAT_12H;
+                    } else if (which == 1) {
+                        selectedTimeFormat = TIME_FORMAT_24H;
+                    } else {
+                        selectedTimeFormat = TIME_FORMAT_SYSTEM;
+                    }
+                    updateTimeFormatButtonText();
+                    savePreferences();
+                    dialog.dismiss();
+                })
+                .setNegativeButton(getString(R.string.btn_cancel), null)
+                .show();
+    }
+
     /**
      * Language Selection Dialog (English and Tiếng Việt)
      */
@@ -1511,6 +1584,8 @@ public class MainActivity extends Activity {
         editor.putBoolean("custom_voice_enabled", isCustomVoiceEnabled);
         editor.putString("custom_voice_active_id", activeCustomVoiceId);
 
+        editor.putString(PREF_TIME_FORMAT, selectedTimeFormat);
+
         editor.putString("app_language", currentLanguage);
 
         editor.apply();
@@ -1542,6 +1617,9 @@ public class MainActivity extends Activity {
         isCustomVoiceEnabled = prefs.getBoolean("custom_voice_enabled", false);
         chkCustomVoice.setChecked(isCustomVoiceEnabled);
         activeCustomVoiceId = prefs.getString("custom_voice_active_id", "");
+
+        selectedTimeFormat = prefs.getString(PREF_TIME_FORMAT, TIME_FORMAT_SYSTEM);
+        updateTimeFormatButtonText();
 
         currentLanguage = prefs.getString("app_language", "en");
     }
@@ -1740,7 +1818,7 @@ public class MainActivity extends Activity {
                 if (isEditMode) {
                     Toast.makeText(MainActivity.this, getString(R.string.toast_alarm_updated), Toast.LENGTH_SHORT).show();
                 } else {
-                    Toast.makeText(MainActivity.this, getString(R.string.toast_alarm_saved, currentAlarm.getFormattedTime()), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, getString(R.string.toast_alarm_saved, currentAlarm.getFormattedTime(MainActivity.this)), Toast.LENGTH_SHORT).show();
                 }
 
                 dialog.dismiss();
@@ -1962,7 +2040,7 @@ public class MainActivity extends Activity {
                     CheckBox chkAlarm = itemView.findViewById(R.id.chkAlarmItem);
 
                     StringBuilder label = new StringBuilder();
-                    label.append(alarm.getFormattedTime()).append("  (").append(alarm.getFormattedDays(MainActivity.this)).append(")");
+                    label.append(alarm.getFormattedTime(MainActivity.this)).append("  (").append(alarm.getFormattedDays(MainActivity.this)).append(")");
                     if (!alarm.getMessage().isEmpty()) {
                         label.append("\n").append(alarm.getMessage());
                     }
@@ -1993,7 +2071,7 @@ public class MainActivity extends Activity {
                             alarm.setEnabled(isChecked);
                             AlarmManagerHelper.saveOrUpdateAlarm(MainActivity.this, alarm);
                             String msg = isChecked ?
-                                    getString(R.string.toast_alarm_saved, alarm.getFormattedTime()) :
+                                    getString(R.string.toast_alarm_saved, alarm.getFormattedTime(MainActivity.this)) :
                                     getString(R.string.toast_alarm_dismissed);
                             Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
                         });

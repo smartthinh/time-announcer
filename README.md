@@ -21,6 +21,7 @@ The application runs reliably in the background as a foreground service and requ
 - Five Audio Streams: Route speech and chime playback through five separate system audio channels: Media volume stream, Ring volume stream, Alarm volume stream, Accessibility volume stream, or Notification volume stream.
 - Chime Audio Playback: Optionally play a chime before reading the time. Includes 18 bundled chime sounds and supports picking any custom audio file from your device internal storage.
 - Vibrate with Announcement: Optionally vibrate whenever the time announcement triggers, keeping you informed even in noisy environments or discreet situations.
+- Time Format Selection: Choose between 12-hour format, 24-hour format, or System default (selected by default) via a dedicated main screen button and dialog. Voice announcements and alarm schedules automatically adapt to your chosen format.
 - Custom Voice Pack Support: Import personalized voice recordings via .zip packages containing `hour`, `hourly`, and `minutes` directories (metadata JSON is optional; the package automatically uses the ZIP file name if JSON is omitted). Enjoy natural and completely seamless (gapless) voice announcements.
 - Countdown Timer:
   - Create and configure timers with custom names, duration in minutes, optional completion message read via TTS, independent sound and vibration controls.

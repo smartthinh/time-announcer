@@ -20,6 +20,8 @@
     <string name="btn_delete_voice">Xóa</string>
     <string name="dialog_confirm_delete_voice">Bạn có chắc chắn muốn xóa bộ đọc giờ này không?</string>
     <string name="btn_select_sound_prefix">Âm thanh: %s</string>
+    <string name="btn_time_format">Định dạng thời gian</string>
+    <string name="btn_time_format_prefix">Định dạng thời gian: %s</string>
     <string name="btn_language">Ngôn ngữ</string>
     <string name="btn_about">Giới thiệu</string>
 
@@ -90,6 +92,10 @@
     <string name="dialog_sound_title">Chọn âm thanh báo giờ</string>
     <string name="dialog_about_title">Giới thiệu Time Announcer</string>
     <string name="dialog_language_title">Chọn ngôn ngữ</string>
+    <string name="dialog_time_format_title">Chọn định dạng thời gian</string>
+    <string name="time_format_12h">Định dạng 12 giờ</string>
+    <string name="time_format_24h">Định dạng 24 giờ</string>
+    <string name="time_format_system">Mặc định hệ thống</string>
 
     <!-- TTS Settings Controls -->
     <string name="tts_engine_default">Công cụ TTS: Mặc định hệ thống</string>
@@ -145,6 +151,8 @@
     <!-- Time speech templates -->
     <string name="speech_exact_hour">Bây giờ là %d giờ đúng</string>
     <string name="speech_hour_minute">Bây giờ là %1$d giờ %2$d phút</string>
+    <string name="speech_exact_hour_12h_vi">Bây giờ là %1$d giờ %2$s</string>
+    <string name="speech_hour_minute_12h_vi">Bây giờ là %1$d giờ %2$d phút %3$s</string>
     <string name="sample_speech">Bây giờ là 8 giờ 30 phút</string>
 
     <!-- Alarm Feature Strings -->

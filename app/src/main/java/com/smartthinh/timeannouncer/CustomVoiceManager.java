@@ -379,6 +379,10 @@ public class CustomVoiceManager {
         if (hourlyDir != null) {
             File f = findAudioFile(hourlyDir, String.valueOf(hour));
             if (f != null) return f;
+            if (hour > 12) {
+                File f12 = findAudioFile(hourlyDir, String.valueOf(hour % 12));
+                if (f12 != null) return f12;
+            }
         }
         return getHourAudioFile(packDir, hour);
     }
@@ -389,7 +393,12 @@ public class CustomVoiceManager {
             hourDir = getSubDir(packDir, "hours");
         }
         if (hourDir != null) {
-            return findAudioFile(hourDir, String.valueOf(hour));
+            File f = findAudioFile(hourDir, String.valueOf(hour));
+            if (f != null) return f;
+            if (hour > 12) {
+                File f12 = findAudioFile(hourDir, String.valueOf(hour % 12));
+                if (f12 != null) return f12;
+            }
         }
         return null;
     }

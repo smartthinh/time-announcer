@@ -67,7 +67,7 @@ public class AlarmAlertActivity extends Activity {
         btnDismiss = findViewById(R.id.btnAlertDismiss);
 
         if (alarm != null) {
-            txtAlarmTime.setText(alarm.getFormattedTime());
+            txtAlarmTime.setText(alarm.getFormattedTime(this));
             if (!alarm.getMessage().isEmpty()) {
                 txtAlarmMessage.setVisibility(View.VISIBLE);
                 txtAlarmMessage.setText(alarm.getMessage());

@@ -20,6 +20,8 @@
     <string name="btn_delete_voice">Delete</string>
     <string name="dialog_confirm_delete_voice">Are you sure you want to delete this voice pack?</string>
     <string name="btn_select_sound_prefix">Sound: %s</string>
+    <string name="btn_time_format">Time format</string>
+    <string name="btn_time_format_prefix">Time format: %s</string>
     <string name="btn_language">Language</string>
     <string name="btn_about">About</string>
 
@@ -90,6 +92,10 @@
     <string name="dialog_sound_title">Select announcement sound</string>
     <string name="dialog_about_title">About Time Announcer</string>
     <string name="dialog_language_title">Select language</string>
+    <string name="dialog_time_format_title">Select time format</string>
+    <string name="time_format_12h">12-hour format</string>
+    <string name="time_format_24h">24-hour format</string>
+    <string name="time_format_system">System default</string>
 
     <!-- TTS Settings Controls -->
     <string name="tts_engine_default">TTS engine: System default</string>
@@ -145,6 +151,8 @@
     <!-- Time speech templates -->
     <string name="speech_exact_hour">It is now %d o\'clock</string>
     <string name="speech_hour_minute">It is now %1$d %2$02d</string>
+    <string name="speech_exact_hour_12h">It is now %1$d o\'clock %2$s</string>
+    <string name="speech_hour_minute_12h">It is now %1$d %2$02d %3$s</string>
     <string name="sample_speech">The time is now 8:30</string>
 
     <!-- Alarm Feature Strings -->

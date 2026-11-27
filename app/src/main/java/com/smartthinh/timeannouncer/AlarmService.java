@@ -166,7 +166,7 @@ public class AlarmService extends Service {
 
     private Notification buildAlarmNotification() {
         String title = getString(R.string.alarm_alert_title);
-        String text = (alarm != null) ? alarm.getFormattedTime() : getString(R.string.app_name);
+        String text = (alarm != null) ? alarm.getFormattedTime(this) : getString(R.string.app_name);
         if (alarm != null && !alarm.getMessage().isEmpty()) {
             text += " - " + alarm.getMessage();
         }

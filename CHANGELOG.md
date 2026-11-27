@@ -7,6 +7,7 @@ All notable changes, new features, and improvements for **Time Announcer** are d
 ## [Version 1.2] - 2026-11-27
 
 ### Added
+- **Time Format Selection:** Added a dedicated "Time format" button on the main screen. Tapping opens a single-choice dialog with options for 12-hour format, 24-hour format, and System default (selected by default). Time announcements and alarm times dynamically format according to the selected preference.
 - **Countdown Timer:** Added a comprehensive timer feature accessible via the "Timer" button on the main screen:
   - **Create and Configure Timers:** Set timer name, duration in minutes, optional completion message spoken via TTS, sound playback toggle with bundled sounds and device storage audio picker, and vibration toggle.
   - **Intuitive Controller Dialog:** Displays real-time countdown with dynamic controls (Start, Pause, Resume, and End permanently) and smooth real-time ticker synchronization.

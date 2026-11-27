@@ -664,10 +664,42 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
         applyTtsSettings();
 
         String speech;
-        if (minute == 0) {
-            speech = getString(R.string.speech_exact_hour, hour);
+        boolean is24Hour = MainActivity.is24HourMode(this);
+        if (!is24Hour) {
+            int h = hour % 12;
+            if (h == 0) h = 12;
+            if ("vi".equalsIgnoreCase(appLanguage)) {
+                String period;
+                if (hour >= 0 && hour < 4) {
+                    period = "đêm";
+                } else if (hour < 11) {
+                    period = "sáng";
+                } else if (hour < 13) {
+                    period = "trưa";
+                } else if (hour < 18) {
+                    period = "chiều";
+                } else {
+                    period = "tối";
+                }
+                if (minute == 0) {
+                    speech = getString(R.string.speech_exact_hour_12h_vi, h, period);
+                } else {
+                    speech = getString(R.string.speech_hour_minute_12h_vi, h, minute, period);
+                }
+            } else {
+                String period = (hour < 12) ? "AM" : "PM";
+                if (minute == 0) {
+                    speech = getString(R.string.speech_exact_hour_12h, h, period);
+                } else {
+                    speech = getString(R.string.speech_hour_minute_12h, h, minute, period);
+                }
+            }
         } else {
-            speech = getString(R.string.speech_hour_minute, hour, minute);
+            if (minute == 0) {
+                speech = getString(R.string.speech_exact_hour, hour);
+            } else {
+                speech = getString(R.string.speech_hour_minute, hour, minute);
+            }
         }
 
         int streamType = MainActivity.getStreamTypeFromIndex(audioStreamIndex);

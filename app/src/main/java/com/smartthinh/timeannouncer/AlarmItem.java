@@ -167,6 +167,16 @@ public class AlarmItem implements Serializable {
         return false;
     }
 
+    public String getFormattedTime(Context context) {
+        if (context != null && !MainActivity.is24HourMode(context)) {
+            int h = hour % 12;
+            if (h == 0) h = 12;
+            String amPm = (hour < 12) ? "AM" : "PM";
+            return String.format(Locale.US, "%02d:%02d %s", h, minute, amPm);
+        }
+        return getFormattedTime();
+    }
+
     public String getFormattedTime() {
         return String.format(Locale.US, "%02d:%02d", hour, minute);
     }
