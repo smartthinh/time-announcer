@@ -1697,7 +1697,6 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {}
             }
         }
-        checkFullScreenIntentPermission();
     }
 
     private void checkFullScreenIntentPermission() {
@@ -1707,6 +1706,7 @@ public class MainActivity extends Activity {
                 try {
                     Intent intent = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT);
                     intent.setData(Uri.parse("package:" + getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                     startActivity(intent);
                 } catch (Exception ignored) {}
             }

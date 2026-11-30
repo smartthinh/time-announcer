@@ -4,18 +4,36 @@ All notable changes, new features, and improvements for **Time Announcer** are d
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Custom Hourly Reminders:**
+  - Schedule spoken voice reminders for specific hours and minutes throughout the day.
+  - Configure custom messages to be spoken before and/or after the time announcement.
+  - Supports any minute from 0 to 59 without restrictions.
+  - Adaptive 12-hour (with AM/PM selector) and 24-hour format support.
+  - Interactive reminder list with individual ON/OFF toggle switches, tap to edit, and long-press multi-select to batch delete.
+  - "Hourly reminders" button on the main screen only appears when "Auto speak time" is enabled.
+  - Automatically paused while custom voice packs are active to ensure proper playback.
+- **Time Format Selection:**
+  - Added a "Time format" button on the main screen with options for 12-hour format, 24-hour format, and System default.
+  - Time announcements and list displays dynamically format according to the selected preference.
+
+### Changed
+- **More Natural and Concise Time Announcements:**
+  - Removed "Bây giờ là" from the beginning and "đúng" from the end of time announcements (e.g., announces "5 giờ" or "5 giờ 15 phút").
+- **Dynamic Voice Test Button:**
+  - In TTS settings, tapping the "Test voice" button now speaks the device's current live time instead of a static sample text.
+
+### Fixed
+- **Duplicate Full-Screen Intent Permission Requests on Android 14+:**
+  - Resolved an issue where the system full-screen intent permission screen opened twice consecutively, requiring pressing the back button twice to return to the app. Now opens once and returns immediately.
+
+---
+
 ## [Version 1.2] - 2026-11-27
 
 ### Added
-- **Custom Hourly Reminders:** Added scheduled custom time reminders accessible via the "Hourly reminders" ("Lời nhắc theo giờ") button on the main screen:
-  - **Create and Edit Reminders:** Configure prefix message (spoken before the time announcement), hour, minute, and suffix message (spoken after the time announcement).
-  - **Message Validation:** Requires at least one message (before or after) to be entered; prevents both fields from being empty.
-  - **Flexible Minute Scheduling:** Accepts any minute from 0 to 59, allowing reminders to be set at any exact minute.
-  - **Custom Voice Integration:** Reminders are automatically paused when custom voice pack is enabled.
-  - **Duplicate Prevention:** Prevents creating conflicting reminders with duplicate scheduled times.
-  - **12-Hour & 24-Hour Adaptive Support:** In 24-hour mode, accepts 0–23 hours. In 12-hour mode, provides an AM/PM dropdown selector ("AM (Sáng)" / "PM (Chiều/Tối)") with 1–12 hours for intuitive scheduling.
-  - **Interactive Reminder Manager:** View all scheduled reminders, click any item to edit, long-press to enter multi-select mode with "Select all" and "Delete", and easily toggle active status with ON/OFF switches.
-- **Time Format Selection:** Added a dedicated "Time format" button on the main screen. Tapping opens a single-choice dialog with options for 12-hour format, 24-hour format, and System default (selected by default). Time announcements and alarm times dynamically format according to the selected preference.
 - **Countdown Timer:** Added a comprehensive timer feature accessible via the "Timer" button on the main screen:
   - **Create and Configure Timers:** Set timer name, duration in minutes, optional completion message spoken via TTS, sound playback toggle with bundled sounds and device storage audio picker, and vibration toggle.
   - **Intuitive Controller Dialog:** Displays real-time countdown with dynamic controls (Start, Pause, Resume, and End permanently) and smooth real-time ticker synchronization.
