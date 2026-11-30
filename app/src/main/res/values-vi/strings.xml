@@ -9,6 +9,15 @@
     <string name="btn_tts_settings">Cài đặt công cụ TTS</string>
     <string name="chk_play_sound">Phát âm thanh khi báo giờ</string>
     <string name="chk_announce_vibrate">Rung khi báo giờ</string>
+    <string name="chk_shake_to_speak">Lắc điện thoại để đọc giờ</string>
+    <string name="btn_shake_sensitivity_prefix">Độ nhạy khi lắc: %s</string>
+    <string name="dialog_shake_sensitivity_title">Độ nhạy khi lắc</string>
+    <string name="shake_sensitivity_low">Thấp</string>
+    <string name="shake_sensitivity_medium">Trung bình</string>
+    <string name="shake_sensitivity_high">Cao</string>
+    <string name="shake_sensitivity_very_high">Rất cao</string>
+    <string name="shake_detected_toast">Đã nhận diện lắc!</string>
+    <string name="shake_test_hint">Mẹo: Bạn có thể lắc thử điện thoại ngay lúc này để cảm nhận độ nhạy.</string>
     <string name="chk_custom_voice">Sử dụng giọng nói đọc giờ tùy chỉnh</string>
     <string name="btn_custom_voice">Giọng nói đọc giờ tùy chỉnh</string>
     <string name="dialog_custom_voice_title">Giọng nói đọc giờ tùy chỉnh</string>

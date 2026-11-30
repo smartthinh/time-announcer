@@ -7,6 +7,15 @@ All notable changes, new features, and improvements for **Time Announcer** are d
 ## [Unreleased]
 
 ### Added
+- **Shake to Speak Time:**
+  - Shake your phone gently to hear the current time read out loud anytime, without needing to unlock or look at the screen.
+  - Easily adjust shake sensitivity with 4 simple levels: Low, Medium, High, and Very High.
+  - Test shake sensitivity directly inside the settings window to find the level that feels best for you.
+  - Plays your selected sound and vibrates before reading the time whenever sound or vibration is enabled.
+- **Smart Reminder Priority:**
+  - When an hourly reminder is set for the same time as a regular announcement, the app automatically prioritizes reading your reminder message and time.
+  - Shaking the phone at the time of a reminder also reads your reminder message.
+  - Reminders fully support your chosen chime sound and vibration settings.
 - **Custom Hourly Reminders:**
   - Schedule spoken voice reminders for specific hours and minutes throughout the day.
   - Configure custom messages to be spoken before and/or after the time announcement.
@@ -20,6 +29,8 @@ All notable changes, new features, and improvements for **Time Announcer** are d
   - Time announcements and list displays dynamically format according to the selected preference.
 
 ### Changed
+- **Faster and Smoother Experience:**
+  - Tapping buttons, turning options on or off, and testing voices now react instantly and feel much smoother throughout the app.
 - **More Natural and Concise Time Announcements:**
   - Removed "Bây giờ là" from the beginning and "đúng" from the end of time announcements (e.g., announces "5 giờ" or "5 giờ 15 phút").
 - **Dynamic Voice Test Button:**

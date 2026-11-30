@@ -9,6 +9,15 @@
     <string name="btn_tts_settings">TTS engine settings</string>
     <string name="chk_play_sound">Play sound with announcement</string>
     <string name="chk_announce_vibrate">Vibrate with announcement</string>
+    <string name="chk_shake_to_speak">Shake to speak time</string>
+    <string name="btn_shake_sensitivity_prefix">Shake sensitivity: %s</string>
+    <string name="dialog_shake_sensitivity_title">Shake Sensitivity</string>
+    <string name="shake_sensitivity_low">Low</string>
+    <string name="shake_sensitivity_medium">Medium</string>
+    <string name="shake_sensitivity_high">High</string>
+    <string name="shake_sensitivity_very_high">Very High</string>
+    <string name="shake_detected_toast">Shake detected!</string>
+    <string name="shake_test_hint">Tip: You can shake the phone right now to test sensitivity.</string>
     <string name="chk_custom_voice">Use custom voice announcement</string>
     <string name="btn_custom_voice">Custom voice announcement</string>
     <string name="dialog_custom_voice_title">Custom Voice Announcement</string>

@@ -27,8 +27,9 @@ public class BootReceiver extends BroadcastReceiver {
         try {
             SharedPreferences prefs = MainActivity.getSafeSharedPreferences(context);
             boolean autoSpeak = prefs.getBoolean("auto_speak", false);
-            if (autoSpeak) {
-                Log.d(TAG, "Auto speak is enabled, scheduling announcement and starting service...");
+            boolean shakeToSpeak = prefs.getBoolean("shake_to_speak", false);
+            if (autoSpeak || shakeToSpeak) {
+                Log.d(TAG, "Auto speak or Shake to speak is enabled, scheduling announcement and starting service...");
                 TimeAnnouncementService.scheduleNextAnnouncement(context);
                 TimeAnnouncementService.startAnnouncerService(context);
             }

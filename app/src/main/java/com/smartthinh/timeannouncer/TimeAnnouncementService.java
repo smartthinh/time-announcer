@@ -11,6 +11,10 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.content.res.AssetFileDescriptor;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
@@ -66,6 +70,14 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
 
     // App language ("en" or "vi")
     private String appLanguage = "en";
+
+    // Shake to speak configuration
+    private boolean isShakeToSpeakEnabled = false;
+    private int shakeSensitivity = 1;
+    private SensorManager sensorManager;
+    private Sensor accelerometer;
+    private SensorEventListener shakeEventListener;
+    private long lastShakeTimestamp = 0;
 
     private MediaPlayer currentPlayer;
     private Handler handler;
@@ -237,6 +249,7 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
         // 2. Load settings and init TTS
         loadSettings();
         initTts();
+        updateShakeSensorState();
 
         // 3. Keep partial wake lock for reliability
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -270,6 +283,9 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             if ("interval".equals(key)) {
                 scheduleNextAnnouncement(this);
             }
+            if ("shake_to_speak".equals(key) || "shake_sensitivity".equals(key)) {
+                updateShakeSensorState();
+            }
         };
         try {
             MainActivity.getSafeSharedPreferences(this).registerOnSharedPreferenceChangeListener(prefChangeListener);
@@ -288,7 +304,13 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             }
             int hour = calendar.get(Calendar.HOUR_OF_DAY);
             int minute = calendar.get(Calendar.MINUTE);
-            if (hours[hour]) {
+
+            // Prioritize hourly reminder if one exists and is enabled for this time
+            ReminderItem reminder = (!isCustomVoiceEnabled) ? ReminderManagerHelper.getReminderForTime(this, hour, minute) : null;
+            if (reminder != null && reminder.isEnabled()) {
+                performReminderAnnouncement(reminder);
+                ReminderManagerHelper.scheduleNextReminder(this);
+            } else if (hours[hour]) {
                 performAnnouncement(hour, minute);
             }
             scheduleNextAnnouncement(this);
@@ -351,6 +373,9 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
 
         isCustomVoiceEnabled = prefs.getBoolean("custom_voice_enabled", false);
         activeCustomVoiceId = prefs.getString("custom_voice_active_id", "");
+
+        isShakeToSpeakEnabled = prefs.getBoolean("shake_to_speak", false);
+        shakeSensitivity = prefs.getInt("shake_sensitivity", 1);
 
         appLanguage = prefs.getString("app_language", "en");
     }
@@ -475,10 +500,18 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
         }
     }
 
-    private void performAnnouncement(int hour, int minute) {
+    private synchronized void performAnnouncement(int hour, int minute) {
         if (hour == lastAnnouncedHour && minute == lastAnnouncedMinute) {
             return;
         }
+
+        // Prioritize hourly reminder if one exists and is enabled for this time
+        ReminderItem reminder = (!isCustomVoiceEnabled) ? ReminderManagerHelper.getReminderForTime(this, hour, minute) : null;
+        if (reminder != null && reminder.isEnabled()) {
+            performReminderAnnouncement(reminder);
+            return;
+        }
+
         lastAnnouncedHour = hour;
         lastAnnouncedMinute = minute;
 
@@ -550,9 +583,173 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
         }
     }
 
-    private void performReminderAnnouncement(ReminderItem reminder) {
+    private float getShakeThreshold(int sensitivity) {
+        switch (sensitivity) {
+            case 0: return 3.3f; // Thấp (Low - cần lắc mạnh)
+            case 2: return 2.1f; // Cao (High - lắc nhẹ)
+            case 3: return 1.7f; // Rất cao (Very High - lắc rất nhẹ)
+            case 1:
+            default: return 2.6f; // Trung bình (Medium - khuyên dùng)
+        }
+    }
+
+    private synchronized void updateShakeSensorState() {
+        if (isShakeToSpeakEnabled) {
+            registerShakeSensor();
+        } else {
+            unregisterShakeSensor();
+        }
+    }
+
+    private void registerShakeSensor() {
+        if (sensorManager == null) {
+            sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        }
+        if (sensorManager == null) return;
+        if (accelerometer == null) {
+            accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        }
+        if (accelerometer == null) return;
+
+        if (shakeEventListener == null) {
+            shakeEventListener = new SensorEventListener() {
+                @Override
+                public void onSensorChanged(SensorEvent event) {
+                    if (event.sensor.getType() != Sensor.TYPE_ACCELEROMETER) return;
+
+                    float x = event.values[0];
+                    float y = event.values[1];
+                    float z = event.values[2];
+
+                    float gX = x / SensorManager.GRAVITY_EARTH;
+                    float gY = y / SensorManager.GRAVITY_EARTH;
+                    float gZ = z / SensorManager.GRAVITY_EARTH;
+
+                    float gForce = (float) Math.sqrt(gX * gX + gY * gY + gZ * gZ);
+                    float threshold = getShakeThreshold(shakeSensitivity);
+
+                    if (gForce > threshold) {
+                        long now = System.currentTimeMillis();
+                        if (now - lastShakeTimestamp > 3000) {
+                            lastShakeTimestamp = now;
+                            onShakeDetected();
+                        }
+                    }
+                }
+
+                @Override
+                public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+            };
+            try {
+                sensorManager.registerListener(shakeEventListener, accelerometer, SensorManager.SENSOR_DELAY_NORMAL);
+                Log.d(TAG, "Shake sensor registered with sensitivity: " + shakeSensitivity);
+            } catch (Exception e) {
+                Log.e(TAG, "Failed to register shake sensor", e);
+            }
+        }
+    }
+
+    private void unregisterShakeSensor() {
+        if (sensorManager != null && shakeEventListener != null) {
+            try {
+                sensorManager.unregisterListener(shakeEventListener);
+                Log.d(TAG, "Shake sensor unregistered");
+            } catch (Exception ignored) {}
+            shakeEventListener = null;
+        }
+    }
+
+    private void onShakeDetected() {
+        try {
+            Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (vibrator != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE));
+                } else {
+                    vibrator.vibrate(60);
+                }
+            }
+        } catch (Exception ignored) {}
+
+        Calendar cal = Calendar.getInstance();
+        int hour = cal.get(Calendar.HOUR_OF_DAY);
+        int minute = cal.get(Calendar.MINUTE);
+        performShakeAnnouncement(hour, minute);
+    }
+
+    private synchronized void performShakeAnnouncement(int hour, int minute) {
+        if (isVibrateEnabled) {
+            vibrateAnnouncement();
+        }
+
+        // Prioritize hourly reminder if one exists and is enabled for this time
+        final ReminderItem reminder = (!isCustomVoiceEnabled) ? ReminderManagerHelper.getReminderForTime(this, hour, minute) : null;
+        final boolean hasActiveReminder = (reminder != null && reminder.isEnabled());
+
+        Runnable speakAction = () -> {
+            if (hasActiveReminder) {
+                speakReminderTts(reminder);
+            } else {
+                if (isCustomVoiceEnabled && playCustomVoiceAnnouncement(hour, minute)) {
+                    return;
+                }
+                speakTimeTts(hour, minute);
+            }
+        };
+
+        if (!isPlaySoundEnabled || soundPath == null || soundPath.isEmpty()) {
+            speakAction.run();
+            return;
+        }
+
+        stopCurrentPlayer();
+
+        try {
+            currentPlayer = new MediaPlayer();
+            MainActivity.applyAudioAttributesToPlayer(currentPlayer, audioStreamIndex);
+
+            if (isCustomSound) {
+                currentPlayer.setDataSource(this, Uri.parse(soundPath));
+            } else {
+                AssetFileDescriptor afd = getAssets().openFd(soundPath);
+                currentPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                afd.close();
+            }
+
+            float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
+            currentPlayer.setVolume(vol, vol);
+
+            currentPlayer.setOnCompletionListener(mp -> {
+                stopCurrentPlayer();
+                speakAction.run();
+            });
+
+            currentPlayer.setOnErrorListener((mp, what, extra) -> {
+                stopCurrentPlayer();
+                speakAction.run();
+                return true;
+            });
+
+            currentPlayer.prepare();
+            currentPlayer.start();
+
+            handler.postDelayed(() -> {
+                if (currentPlayer != null && currentPlayer.isPlaying()) {
+                    stopCurrentPlayer();
+                    speakAction.run();
+                }
+            }, 8000);
+
+        } catch (Exception e) {
+            stopCurrentPlayer();
+            speakAction.run();
+        }
+    }
+
+    private synchronized void performReminderAnnouncement(ReminderItem reminder) {
         if (reminder == null || isCustomVoiceEnabled) {
             ReminderReceiver.releaseWakeLock();
+            TimeAnnouncementReceiver.releaseWakeLock();
             return;
         }
         int hour = reminder.getHour();
@@ -560,6 +757,7 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
 
         if (hour == lastAnnouncedHour && minute == lastAnnouncedMinute) {
             ReminderReceiver.releaseWakeLock();
+            TimeAnnouncementReceiver.releaseWakeLock();
             return;
         }
         lastAnnouncedHour = hour;
@@ -787,9 +985,17 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
     }
 
     private void speakReminderTts(ReminderItem reminder) {
+        speakReminderTtsWithRetry(reminder, 0);
+    }
+
+    private void speakReminderTtsWithRetry(ReminderItem reminder, int retryCount) {
         if (!isTtsReady || tts == null) {
-            ReminderReceiver.releaseWakeLock();
-            TimeAnnouncementReceiver.releaseWakeLock();
+            if (retryCount < 10 && handler != null) {
+                handler.postDelayed(() -> speakReminderTtsWithRetry(reminder, retryCount + 1), 250);
+            } else {
+                ReminderReceiver.releaseWakeLock();
+                TimeAnnouncementReceiver.releaseWakeLock();
+            }
             return;
         }
 
@@ -854,8 +1060,16 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
     }
 
     private void speakTimeTts(int hour, int minute) {
+        speakTimeTtsWithRetry(hour, minute, 0);
+    }
+
+    private void speakTimeTtsWithRetry(int hour, int minute, int retryCount) {
         if (!isTtsReady || tts == null) {
-            TimeAnnouncementReceiver.releaseWakeLock();
+            if (retryCount < 10 && handler != null) {
+                handler.postDelayed(() -> speakTimeTtsWithRetry(hour, minute, retryCount + 1), 250);
+            } else {
+                TimeAnnouncementReceiver.releaseWakeLock();
+            }
             return;
         }
 
@@ -956,6 +1170,7 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
     @Override
     public void onDestroy() {
         super.onDestroy();
+        unregisterShakeSensor();
         if (prefChangeListener != null) {
             try {
                 MainActivity.getSafeSharedPreferences(this).unregisterOnSharedPreferenceChangeListener(prefChangeListener);

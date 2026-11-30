@@ -17,6 +17,10 @@ import android.content.res.AssetFileDescriptor;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.database.Cursor;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
@@ -28,6 +32,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
@@ -99,6 +105,12 @@ public class MainActivity extends Activity {
     private AlertDialog currentCustomVoiceDialog;
     private MediaPlayer previewVoicePlayer1;
     private MediaPlayer previewVoicePlayer2;
+
+    // Shake to speak
+    private CheckBox chkShakeToSpeak;
+    private Button btnShakeSensitivity;
+    private boolean isShakeToSpeakEnabled = false;
+    private int selectedShakeSensitivity = 1; // Default: Medium (Trung bình)
 
     // Alarm button
     private Button btnAlarmList;
@@ -250,6 +262,8 @@ public class MainActivity extends Activity {
         chkAnnounceVibrate = findViewById(R.id.chkAnnounceVibrate);
         chkCustomVoice = findViewById(R.id.chkCustomVoice);
         btnCustomVoice = findViewById(R.id.btnCustomVoice);
+        chkShakeToSpeak = findViewById(R.id.chkShakeToSpeak);
+        btnShakeSensitivity = findViewById(R.id.btnShakeSensitivity);
         btnAlarmList = findViewById(R.id.btnAlarmList);
         btnTimerList = findViewById(R.id.btnTimerList);
         btnReminderList = findViewById(R.id.btnReminderList);
@@ -269,8 +283,8 @@ public class MainActivity extends Activity {
         checkAndRequestInitialPermissions();
 
         // Ensure service and alarm schedules are active if enabled
-        if (chkAutoSpeak.isChecked()) {
-            bgExecutor.execute(this::startAnnouncerService);
+        if (chkAutoSpeak.isChecked() || isShakeToSpeakEnabled) {
+            bgExecutor.execute(this::syncAnnouncerServiceState);
         }
 
         // Checkbox "Auto speak time"
@@ -281,11 +295,25 @@ public class MainActivity extends Activity {
             if (isChecked) {
                 requestNotificationPermission();
                 requestBatteryOptimizationExemption();
-                bgExecutor.execute(this::startAnnouncerService);
-            } else {
-                bgExecutor.execute(this::stopAnnouncerService);
             }
+            bgExecutor.execute(this::syncAnnouncerServiceState);
         });
+
+        // Checkbox "Shake to speak time"
+        chkShakeToSpeak.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            isShakeToSpeakEnabled = isChecked;
+            btnShakeSensitivity.setVisibility(isChecked ? View.VISIBLE : View.GONE);
+            updateUIState(chkAutoSpeak.isChecked());
+            savePreferences();
+
+            if (isChecked) {
+                requestNotificationPermission();
+                requestBatteryOptimizationExemption();
+            }
+            bgExecutor.execute(this::syncAnnouncerServiceState);
+        });
+
+        btnShakeSensitivity.setOnClickListener(v -> showShakeSensitivityDialog());
 
         // Button "Announcement interval"
         btnInterval.setOnClickListener(v -> showIntervalDialog());
@@ -441,26 +469,30 @@ public class MainActivity extends Activity {
     }
 
     private void updateUIState(boolean isEnabled) {
-        int mainVisibility = isEnabled ? View.VISIBLE : View.GONE;
-        btnInterval.setVisibility(mainVisibility);
-        btnHours.setVisibility(mainVisibility);
-        chkPlaySound.setVisibility(mainVisibility);
-        chkAnnounceVibrate.setVisibility(mainVisibility);
-        chkCustomVoice.setVisibility(mainVisibility);
-        btnReminderList.setVisibility(mainVisibility);
+        int autoSpeakVisibility = isEnabled ? View.VISIBLE : View.GONE;
+        btnInterval.setVisibility(autoSpeakVisibility);
+        btnHours.setVisibility(autoSpeakVisibility);
+        btnReminderList.setVisibility(autoSpeakVisibility);
+
+        boolean hasAnyAnnounce = isEnabled || (chkShakeToSpeak != null && chkShakeToSpeak.isChecked());
+        int announceConfigVisibility = hasAnyAnnounce ? View.VISIBLE : View.GONE;
+
+        chkPlaySound.setVisibility(announceConfigVisibility);
+        chkAnnounceVibrate.setVisibility(announceConfigVisibility);
+        chkCustomVoice.setVisibility(announceConfigVisibility);
         btnTtsSettings.setVisibility(View.VISIBLE);
 
         btnInterval.setText(getString(R.string.btn_interval_prefix, selectedInterval));
         btnHours.setText(getString(R.string.btn_hours_prefix, countSelectedHours()));
 
-        if (isEnabled && isPlaySoundEnabled) {
+        if (hasAnyAnnounce && isPlaySoundEnabled) {
             btnSelectSound.setVisibility(View.VISIBLE);
         } else {
             btnSelectSound.setVisibility(View.GONE);
         }
         btnSelectSound.setText(getString(R.string.btn_select_sound_prefix, selectedSoundName));
 
-        if (isEnabled && isCustomVoiceEnabled) {
+        if (hasAnyAnnounce && isCustomVoiceEnabled) {
             btnCustomVoice.setVisibility(View.VISIBLE);
         } else {
             btnCustomVoice.setVisibility(View.GONE);
@@ -1705,13 +1737,21 @@ public class MainActivity extends Activity {
     }
 
     private void startAnnouncerService() {
-        TimeAnnouncementService.startAnnouncerService(this);
-        TimeAnnouncementService.scheduleNextAnnouncement(this);
+        syncAnnouncerServiceState();
     }
 
     private void stopAnnouncerService() {
-        TimeAnnouncementService.stopAnnouncerService(this);
-        TimeAnnouncementService.cancelAnnouncement(this);
+        syncAnnouncerServiceState();
+    }
+
+    private void syncAnnouncerServiceState() {
+        if (chkAutoSpeak.isChecked() || isShakeToSpeakEnabled) {
+            TimeAnnouncementService.startAnnouncerService(this);
+            TimeAnnouncementService.scheduleNextAnnouncement(this);
+        } else {
+            TimeAnnouncementService.stopAnnouncerService(this);
+            TimeAnnouncementService.cancelAnnouncement(this);
+        }
     }
 
     private void restartServiceIfRunning() {
@@ -1747,6 +1787,9 @@ public class MainActivity extends Activity {
         editor.putBoolean("custom_voice_enabled", isCustomVoiceEnabled);
         editor.putString("custom_voice_active_id", activeCustomVoiceId);
 
+        editor.putBoolean("shake_to_speak", isShakeToSpeakEnabled);
+        editor.putInt("shake_sensitivity", selectedShakeSensitivity);
+
         editor.putString(PREF_TIME_FORMAT, selectedTimeFormat);
 
         editor.putString("app_language", currentLanguage);
@@ -1781,10 +1824,134 @@ public class MainActivity extends Activity {
         chkCustomVoice.setChecked(isCustomVoiceEnabled);
         activeCustomVoiceId = prefs.getString("custom_voice_active_id", "");
 
+        isShakeToSpeakEnabled = prefs.getBoolean("shake_to_speak", false);
+        selectedShakeSensitivity = prefs.getInt("shake_sensitivity", 1);
+        chkShakeToSpeak.setChecked(isShakeToSpeakEnabled);
+        btnShakeSensitivity.setVisibility(isShakeToSpeakEnabled ? View.VISIBLE : View.GONE);
+        updateShakeSensitivityButtonText();
+
         selectedTimeFormat = prefs.getString(PREF_TIME_FORMAT, TIME_FORMAT_SYSTEM);
         updateTimeFormatButtonText();
 
         currentLanguage = prefs.getString("app_language", "en");
+    }
+
+    private String getShakeSensitivityName(int sensitivity) {
+        switch (sensitivity) {
+            case 0:
+                return getString(R.string.shake_sensitivity_low);
+            case 2:
+                return getString(R.string.shake_sensitivity_high);
+            case 3:
+                return getString(R.string.shake_sensitivity_very_high);
+            case 1:
+            default:
+                return getString(R.string.shake_sensitivity_medium);
+        }
+    }
+
+    private void updateShakeSensitivityButtonText() {
+        if (btnShakeSensitivity != null) {
+            btnShakeSensitivity.setText(getString(R.string.btn_shake_sensitivity_prefix, getShakeSensitivityName(selectedShakeSensitivity)));
+        }
+    }
+
+    private void showShakeSensitivityDialog() {
+        final String[] options = {
+                getString(R.string.shake_sensitivity_low),
+                getString(R.string.shake_sensitivity_medium),
+                getString(R.string.shake_sensitivity_high),
+                getString(R.string.shake_sensitivity_very_high)
+        };
+
+        final int[] tempSensitivity = {selectedShakeSensitivity};
+
+        SensorManager sm = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        Sensor acc = (sm != null) ? sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) : null;
+        final SensorEventListener[] testListener = new SensorEventListener[1];
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(getString(R.string.dialog_shake_sensitivity_title));
+        builder.setSingleChoiceItems(options, selectedShakeSensitivity, (dialog, which) -> {
+            tempSensitivity[0] = which;
+        });
+
+        builder.setPositiveButton(getString(R.string.btn_ok), (dialog, which) -> {
+            selectedShakeSensitivity = tempSensitivity[0];
+            updateShakeSensitivityButtonText();
+            savePreferences();
+            dialog.dismiss();
+        });
+
+        builder.setNegativeButton(getString(R.string.btn_cancel), null);
+
+        AlertDialog dialog = builder.create();
+
+        if (sm != null && acc != null) {
+            testListener[0] = new SensorEventListener() {
+                private long lastTestShake = 0;
+
+                @Override
+                public void onSensorChanged(SensorEvent event) {
+                    if (event.sensor.getType() != Sensor.TYPE_ACCELEROMETER) return;
+
+                    float x = event.values[0];
+                    float y = event.values[1];
+                    float z = event.values[2];
+
+                    float gX = x / SensorManager.GRAVITY_EARTH;
+                    float gY = y / SensorManager.GRAVITY_EARTH;
+                    float gZ = z / SensorManager.GRAVITY_EARTH;
+
+                    float gForce = (float) Math.sqrt(gX * gX + gY * gY + gZ * gZ);
+
+                    float threshold;
+                    switch (tempSensitivity[0]) {
+                        case 0: threshold = 3.3f; break;
+                        case 2: threshold = 2.1f; break;
+                        case 3: threshold = 1.7f; break;
+                        case 1:
+                        default: threshold = 2.6f; break;
+                    }
+
+                    if (gForce > threshold) {
+                        long now = System.currentTimeMillis();
+                        if (now - lastTestShake > 1500) {
+                            lastTestShake = now;
+                            try {
+                                Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                                if (v != null) {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        v.vibrate(VibrationEffect.createOneShot(100, VibrationEffect.DEFAULT_AMPLITUDE));
+                                    } else {
+                                        v.vibrate(100);
+                                    }
+                                }
+                            } catch (Exception ignored) {}
+                            Toast.makeText(MainActivity.this, getString(R.string.shake_detected_toast), Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                }
+
+                @Override
+                public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+            };
+
+            dialog.setOnShowListener(d -> {
+                try {
+                    sm.registerListener(testListener[0], acc, SensorManager.SENSOR_DELAY_UI);
+                } catch (Exception ignored) {}
+                Toast.makeText(MainActivity.this, getString(R.string.shake_test_hint), Toast.LENGTH_SHORT).show();
+            });
+
+            dialog.setOnDismissListener(d -> {
+                try {
+                    sm.unregisterListener(testListener[0]);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        dialog.show();
     }
 
     private void checkExactAlarmPermission() {
