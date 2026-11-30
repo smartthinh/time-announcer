@@ -452,9 +452,14 @@ public class AlarmService extends Service {
                 handler.removeCallbacks(ttsRepeatRunnable);
             }
             if (tts != null) {
-                tts.stop();
-                tts.shutdown();
+                final TextToSpeech ttsToShutdown = tts;
                 tts = null;
+                new Thread(() -> {
+                    try {
+                        ttsToShutdown.stop();
+                        ttsToShutdown.shutdown();
+                    } catch (Exception ignored) {}
+                }).start();
             }
         } catch (Exception ignored) {}
     }

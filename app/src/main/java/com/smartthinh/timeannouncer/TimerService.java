@@ -797,10 +797,14 @@ public class TimerService extends Service {
         stopCountdownLoop();
         stopRinging();
         if (tts != null) {
-            try {
-                tts.stop();
-                tts.shutdown();
-            } catch (Exception ignored) {}
+            final TextToSpeech ttsToShutdown = tts;
+            tts = null;
+            new Thread(() -> {
+                try {
+                    ttsToShutdown.stop();
+                    ttsToShutdown.shutdown();
+                } catch (Exception ignored) {}
+            }).start();
         }
     }
 

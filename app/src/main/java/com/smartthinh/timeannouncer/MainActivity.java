@@ -69,6 +69,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Scanner;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
@@ -164,6 +166,8 @@ public class MainActivity extends Activity {
     private TextToSpeech previewTts;
     private boolean isPreviewTtsReady = false;
     private MediaPlayer previewPlayer;
+    private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
+    private volatile Set<Voice> cachedVoices = null;
 
     public static Context updateLocaleContext(Context context, String langCode) {
         Locale locale = new Locale(langCode);
@@ -266,21 +270,21 @@ public class MainActivity extends Activity {
 
         // Ensure service and alarm schedules are active if enabled
         if (chkAutoSpeak.isChecked()) {
-            startAnnouncerService();
+            bgExecutor.execute(this::startAnnouncerService);
         }
 
         // Checkbox "Auto speak time"
         chkAutoSpeak.setOnCheckedChangeListener((buttonView, isChecked) -> {
             updateUIState(isChecked);
+            savePreferences();
 
             if (isChecked) {
                 requestNotificationPermission();
                 requestBatteryOptimizationExemption();
-                startAnnouncerService();
+                bgExecutor.execute(this::startAnnouncerService);
             } else {
-                stopAnnouncerService();
+                bgExecutor.execute(this::stopAnnouncerService);
             }
-            savePreferences();
         });
 
         // Button "Announcement interval"
@@ -313,7 +317,7 @@ public class MainActivity extends Activity {
             isCustomVoiceEnabled = isChecked;
             btnCustomVoice.setVisibility((chkAutoSpeak.isChecked() && isChecked) ? View.VISIBLE : View.GONE);
             savePreferences();
-            ReminderManagerHelper.scheduleNextReminder(MainActivity.this);
+            bgExecutor.execute(() -> ReminderManagerHelper.scheduleNextReminder(MainActivity.this));
         });
 
         // Button "Custom voice announcement"
@@ -785,8 +789,8 @@ public class MainActivity extends Activity {
             }
             float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
             previewPlayer.setVolume(vol, vol);
-            previewPlayer.prepare();
-            previewPlayer.start();
+            previewPlayer.setOnPreparedListener(MediaPlayer::start);
+            previewPlayer.prepareAsync();
         } catch (Exception ignored) {
             stopPreviewSound();
         }
@@ -865,72 +869,81 @@ public class MainActivity extends Activity {
         if (llVoicePacks == null) return;
 
         llVoicePacks.removeAllViews();
-        List<CustomVoiceManager.VoicePack> packs = CustomVoiceManager.getInstalledPacks(this);
+        bgExecutor.execute(() -> {
+            List<CustomVoiceManager.VoicePack> packs = CustomVoiceManager.getInstalledPacks(MainActivity.this);
+            runOnUiThread(() -> {
+                if (dialog == null || !dialog.isShowing()) return;
 
-        if (packs.isEmpty()) {
-            if (tvEmpty != null) {
-                llVoicePacks.addView(tvEmpty);
-                tvEmpty.setVisibility(View.VISIBLE);
-            }
-            return;
-        }
+                if (packs.isEmpty()) {
+                    if (tvEmpty != null) {
+                        llVoicePacks.addView(tvEmpty);
+                        tvEmpty.setVisibility(View.VISIBLE);
+                    }
+                    return;
+                }
 
-        boolean foundActive = false;
-        for (CustomVoiceManager.VoicePack p : packs) {
-            if (p.id.equals(activeCustomVoiceId)) {
-                foundActive = true;
-                break;
-            }
-        }
-        if (!foundActive && !packs.isEmpty()) {
-            activeCustomVoiceId = packs.get(0).id;
-            savePreferences();
-            restartServiceIfRunning();
-        }
-
-        for (CustomVoiceManager.VoicePack pack : packs) {
-            View itemView = LayoutInflater.from(this).inflate(R.layout.dialog_custom_voice_item, llVoicePacks, false);
-            CheckBox chkItem = itemView.findViewById(R.id.chkVoicePack);
-            Button btnPreview = itemView.findViewById(R.id.btnPreviewVoice);
-            Button btnDelete = itemView.findViewById(R.id.btnDeleteVoice);
-
-            chkItem.setText(pack.name);
-            chkItem.setChecked(pack.id.equals(activeCustomVoiceId));
-
-            chkItem.setOnClickListener(v -> {
-                activeCustomVoiceId = pack.id;
-                savePreferences();
-                Toast.makeText(this, getString(R.string.voice_pack_selected, pack.name), Toast.LENGTH_SHORT).show();
-                for (int i = 0; i < llVoicePacks.getChildCount(); i++) {
-                    View child = llVoicePacks.getChildAt(i);
-                    CheckBox cb = child.findViewById(R.id.chkVoicePack);
-                    if (cb != null) {
-                        cb.setChecked(cb == chkItem);
+                boolean foundActive = false;
+                for (CustomVoiceManager.VoicePack p : packs) {
+                    if (p.id.equals(activeCustomVoiceId)) {
+                        foundActive = true;
+                        break;
                     }
                 }
-            });
+                if (!foundActive && !packs.isEmpty()) {
+                    activeCustomVoiceId = packs.get(0).id;
+                    savePreferences();
+                    restartServiceIfRunning();
+                }
 
-            btnPreview.setOnClickListener(v -> playCustomVoicePreview(pack));
+                for (CustomVoiceManager.VoicePack pack : packs) {
+                    View itemView = LayoutInflater.from(MainActivity.this).inflate(R.layout.dialog_custom_voice_item, llVoicePacks, false);
+                    CheckBox chkItem = itemView.findViewById(R.id.chkVoicePack);
+                    Button btnPreview = itemView.findViewById(R.id.btnPreviewVoice);
+                    Button btnDelete = itemView.findViewById(R.id.btnDeleteVoice);
 
-            btnDelete.setOnClickListener(v -> {
-                new AlertDialog.Builder(this)
-                        .setMessage(getString(R.string.dialog_confirm_delete_voice))
-                        .setPositiveButton(getString(R.string.btn_ok), (d, w) -> {
-                            stopVoicePreview();
-                            CustomVoiceManager.deletePack(this, pack.id);
-                            if (pack.id.equals(activeCustomVoiceId)) {
-                                activeCustomVoiceId = "";
-                                savePreferences();
-                                restartServiceIfRunning();
+                    chkItem.setText(pack.name);
+                    chkItem.setChecked(pack.id.equals(activeCustomVoiceId));
+
+                    chkItem.setOnClickListener(v -> {
+                        activeCustomVoiceId = pack.id;
+                        savePreferences();
+                        Toast.makeText(MainActivity.this, getString(R.string.voice_pack_selected, pack.name), Toast.LENGTH_SHORT).show();
+                        for (int i = 0; i < llVoicePacks.getChildCount(); i++) {
+                            View child = llVoicePacks.getChildAt(i);
+                            CheckBox cb = child.findViewById(R.id.chkVoicePack);
+                            if (cb != null) {
+                                cb.setChecked(cb == chkItem);
                             }
-                            populateVoicePackList(dialog);
-                        })
-                        .setNegativeButton(getString(R.string.btn_cancel), null)
-                        .show();
-            });
+                        }
+                    });
 
-            llVoicePacks.addView(itemView);
-        }
+                    btnPreview.setOnClickListener(v -> playCustomVoicePreview(pack));
+
+                    btnDelete.setOnClickListener(v -> {
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setMessage(getString(R.string.dialog_confirm_delete_voice))
+                                .setPositiveButton(getString(R.string.btn_ok), (d, w) -> {
+                                    stopVoicePreview();
+                                    bgExecutor.execute(() -> {
+                                        CustomVoiceManager.deletePack(MainActivity.this, pack.id);
+                                        runOnUiThread(() -> {
+                                            if (pack.id.equals(activeCustomVoiceId)) {
+                                                activeCustomVoiceId = "";
+                                                savePreferences();
+                                                restartServiceIfRunning();
+                                            }
+                                            populateVoicePackList(dialog);
+                                        });
+                                    });
+                                })
+                                .setNegativeButton(getString(R.string.btn_cancel), null)
+                                .show();
+                    });
+
+                    llVoicePacks.addView(itemView);
+                }
+            });
+        });
     }
 
     private void playCustomVoicePreview(CustomVoiceManager.VoicePack pack) {
@@ -943,66 +956,68 @@ public class MainActivity extends Activity {
 
         float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
 
-        try {
-            if (minute == 0) {
-                File file = CustomVoiceManager.getHourlyAudioFile(pack.directory, hour);
-                if (file == null || !file.exists()) {
-                    Toast.makeText(this, getString(R.string.toast_voice_hourly_missing), Toast.LENGTH_SHORT).show();
-                    return;
+        bgExecutor.execute(() -> {
+            try {
+                if (minute == 0) {
+                    File file = CustomVoiceManager.getHourlyAudioFile(pack.directory, hour);
+                    if (file == null || !file.exists()) {
+                        runOnUiThread(() -> Toast.makeText(MainActivity.this, getString(R.string.toast_voice_hourly_missing), Toast.LENGTH_SHORT).show());
+                        return;
+                    }
+                    previewVoicePlayer1 = new MediaPlayer();
+                    applyAudioAttributesToPlayer(previewVoicePlayer1, selectedStreamIndex);
+                    previewVoicePlayer1.setDataSource(file.getAbsolutePath());
+                    previewVoicePlayer1.setVolume(vol, vol);
+                    previewVoicePlayer1.setOnCompletionListener(mp -> stopVoicePreview());
+                    previewVoicePlayer1.prepare();
+                    previewVoicePlayer1.start();
+                } else {
+                    File hourFile = CustomVoiceManager.getHourAudioFile(pack.directory, hour);
+                    File minFile = CustomVoiceManager.getMinuteAudioFile(pack.directory, minute);
+                    if (hourFile == null || !hourFile.exists() || minFile == null || !minFile.exists()) {
+                        runOnUiThread(() -> Toast.makeText(MainActivity.this, getString(R.string.toast_voice_files_missing), Toast.LENGTH_SHORT).show());
+                        return;
+                    }
+
+                    previewVoicePlayer1 = new MediaPlayer();
+                    previewVoicePlayer2 = new MediaPlayer();
+
+                    applyAudioAttributesToPlayer(previewVoicePlayer1, selectedStreamIndex);
+                    applyAudioAttributesToPlayer(previewVoicePlayer2, selectedStreamIndex);
+
+                    previewVoicePlayer1.setDataSource(hourFile.getAbsolutePath());
+                    previewVoicePlayer2.setDataSource(minFile.getAbsolutePath());
+
+                    previewVoicePlayer1.setVolume(vol, vol);
+                    previewVoicePlayer2.setVolume(vol, vol);
+
+                    previewVoicePlayer1.prepare();
+                    previewVoicePlayer2.prepare();
+
+                    try {
+                        previewVoicePlayer1.setNextMediaPlayer(previewVoicePlayer2);
+                        previewVoicePlayer1.setOnCompletionListener(mp -> {
+                            try { mp.release(); } catch (Exception ignored) {}
+                            previewVoicePlayer1 = null;
+                        });
+                    } catch (Exception e) {
+                        previewVoicePlayer1.setOnCompletionListener(mp -> {
+                            try { mp.release(); } catch (Exception ignored) {}
+                            previewVoicePlayer1 = null;
+                            if (previewVoicePlayer2 != null) {
+                                try { previewVoicePlayer2.start(); } catch (Exception ignored) {}
+                            }
+                        });
+                    }
+
+                    previewVoicePlayer2.setOnCompletionListener(mp -> stopVoicePreview());
+                    previewVoicePlayer1.start();
                 }
-                previewVoicePlayer1 = new MediaPlayer();
-                applyAudioAttributesToPlayer(previewVoicePlayer1, selectedStreamIndex);
-                previewVoicePlayer1.setDataSource(file.getAbsolutePath());
-                previewVoicePlayer1.setVolume(vol, vol);
-                previewVoicePlayer1.setOnCompletionListener(mp -> stopVoicePreview());
-                previewVoicePlayer1.prepare();
-                previewVoicePlayer1.start();
-            } else {
-                File hourFile = CustomVoiceManager.getHourAudioFile(pack.directory, hour);
-                File minFile = CustomVoiceManager.getMinuteAudioFile(pack.directory, minute);
-                if (hourFile == null || !hourFile.exists() || minFile == null || !minFile.exists()) {
-                    Toast.makeText(this, getString(R.string.toast_voice_files_missing), Toast.LENGTH_SHORT).show();
-                    return;
-                }
-
-                previewVoicePlayer1 = new MediaPlayer();
-                previewVoicePlayer2 = new MediaPlayer();
-
-                applyAudioAttributesToPlayer(previewVoicePlayer1, selectedStreamIndex);
-                applyAudioAttributesToPlayer(previewVoicePlayer2, selectedStreamIndex);
-
-                previewVoicePlayer1.setDataSource(hourFile.getAbsolutePath());
-                previewVoicePlayer2.setDataSource(minFile.getAbsolutePath());
-
-                previewVoicePlayer1.setVolume(vol, vol);
-                previewVoicePlayer2.setVolume(vol, vol);
-
-                previewVoicePlayer1.prepare();
-                previewVoicePlayer2.prepare();
-
-                try {
-                    previewVoicePlayer1.setNextMediaPlayer(previewVoicePlayer2);
-                    previewVoicePlayer1.setOnCompletionListener(mp -> {
-                        try { mp.release(); } catch (Exception ignored) {}
-                        previewVoicePlayer1 = null;
-                    });
-                } catch (Exception e) {
-                    previewVoicePlayer1.setOnCompletionListener(mp -> {
-                        try { mp.release(); } catch (Exception ignored) {}
-                        previewVoicePlayer1 = null;
-                        if (previewVoicePlayer2 != null) {
-                            try { previewVoicePlayer2.start(); } catch (Exception ignored) {}
-                        }
-                    });
-                }
-
-                previewVoicePlayer2.setOnCompletionListener(mp -> stopVoicePreview());
-                previewVoicePlayer1.start();
+            } catch (Exception e) {
+                Log.e(TAG, "Error playing custom voice preview", e);
+                stopVoicePreview();
             }
-        } catch (Exception e) {
-            Log.e(TAG, "Error playing custom voice preview", e);
-            stopVoicePreview();
-        }
+        });
     }
 
     private void stopVoicePreview() {
@@ -1163,63 +1178,74 @@ public class MainActivity extends Activity {
     }
 
     private void showEngineSelectionDialog(Button btnEngine, Button btnVoice) {
-        PackageManager pm = getPackageManager();
-        Intent ttsIntent = new Intent("android.intent.action.TTS_SERVICE");
-        List<ResolveInfo> resolveInfos = pm.queryIntentServices(ttsIntent, PackageManager.MATCH_ALL);
+        Toast.makeText(this, getString(R.string.toast_tts_loading), Toast.LENGTH_SHORT).show();
+        bgExecutor.execute(() -> {
+            PackageManager pm = getPackageManager();
+            Intent ttsIntent = new Intent("android.intent.action.TTS_SERVICE");
+            List<ResolveInfo> resolveInfos = pm.queryIntentServices(ttsIntent, PackageManager.MATCH_ALL);
 
-        Map<String, String> engineMap = new HashMap<>();
-        if (resolveInfos != null) {
-            for (ResolveInfo ri : resolveInfos) {
-                if (ri.serviceInfo != null) {
-                    String pkg = ri.serviceInfo.packageName;
-                    String label = ri.loadLabel(pm).toString();
-                    engineMap.put(pkg, label);
-                }
-            }
-        }
-
-        if (previewTts != null) {
-            List<TextToSpeech.EngineInfo> sdkEngines = previewTts.getEngines();
-            if (sdkEngines != null) {
-                for (TextToSpeech.EngineInfo ei : sdkEngines) {
-                    if (!engineMap.containsKey(ei.name)) {
-                        engineMap.put(ei.name, ei.label);
+            Map<String, String> engineMap = new HashMap<>();
+            if (resolveInfos != null) {
+                for (ResolveInfo ri : resolveInfos) {
+                    if (ri.serviceInfo != null) {
+                        String pkg = ri.serviceInfo.packageName;
+                        String label = ri.loadLabel(pm).toString();
+                        engineMap.put(pkg, label);
                     }
                 }
             }
-        }
 
-        if (engineMap.isEmpty()) {
-            Toast.makeText(this, getString(R.string.toast_no_engines), Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        List<String> pkgList = new ArrayList<>(engineMap.keySet());
-        Collections.sort(pkgList);
-
-        String[] displayItems = new String[pkgList.size()];
-        int selectedIndex = 0;
-        for (int i = 0; i < pkgList.size(); i++) {
-            String pkg = pkgList.get(i);
-            String label = engineMap.get(pkg);
-            displayItems[i] = label + " (" + pkg + ")";
-            if (pkg.equals(selectedEngine)) {
-                selectedIndex = i;
+            if (previewTts != null) {
+                try {
+                    List<TextToSpeech.EngineInfo> sdkEngines = previewTts.getEngines();
+                    if (sdkEngines != null) {
+                        for (TextToSpeech.EngineInfo ei : sdkEngines) {
+                            if (!engineMap.containsKey(ei.name)) {
+                                engineMap.put(ei.name, ei.label);
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {}
             }
-        }
 
-        new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.dialog_engine_title))
-                .setSingleChoiceItems(displayItems, selectedIndex, (dialog, which) -> {
-                    selectedEngine = pkgList.get(which);
-                    selectedVoiceName = "";
-                    updateEngineButtonText(btnEngine);
-                    updateVoiceButtonText(btnVoice);
-                    initPreviewTts(selectedEngine, () -> updateVoiceButtonText(btnVoice));
-                    dialog.dismiss();
-                })
-                .setNegativeButton(getString(R.string.btn_cancel), null)
-                .show();
+            runOnUiThread(() -> {
+                if (isFinishing() || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && isDestroyed())) {
+                    return;
+                }
+                if (engineMap.isEmpty()) {
+                    Toast.makeText(MainActivity.this, getString(R.string.toast_no_engines), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+
+                List<String> pkgList = new ArrayList<>(engineMap.keySet());
+                Collections.sort(pkgList);
+
+                String[] displayItems = new String[pkgList.size()];
+                int selectedIndex = 0;
+                for (int i = 0; i < pkgList.size(); i++) {
+                    String pkg = pkgList.get(i);
+                    String label = engineMap.get(pkg);
+                    displayItems[i] = label + " (" + pkg + ")";
+                    if (pkg.equals(selectedEngine)) {
+                        selectedIndex = i;
+                    }
+                }
+
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle(getString(R.string.dialog_engine_title))
+                        .setSingleChoiceItems(displayItems, selectedIndex, (dialog, which) -> {
+                            selectedEngine = pkgList.get(which);
+                            selectedVoiceName = "";
+                            cachedVoices = null;
+                            updateEngineButtonText(btnEngine);
+                            updateVoiceButtonText(btnVoice);
+                            initPreviewTts(selectedEngine, () -> updateVoiceButtonText(btnVoice));
+                            dialog.dismiss();
+                        })
+                        .setNegativeButton(getString(R.string.btn_cancel), null)
+                        .show();
+            });
+        });
     }
 
     private Locale getCurrentSystemLocale() {
@@ -1244,7 +1270,33 @@ public class MainActivity extends Activity {
         Locale systemLocale = getCurrentSystemLocale();
         String systemLang = systemLocale.getLanguage();
 
-        Set<Voice> allVoices = previewTts.getVoices();
+        if (cachedVoices != null && !cachedVoices.isEmpty()) {
+            displayVoiceSelectionDialog(btnVoice, cachedVoices, systemLocale, systemLang);
+            return;
+        }
+
+        Toast.makeText(this, getString(R.string.toast_tts_loading), Toast.LENGTH_SHORT).show();
+        bgExecutor.execute(() -> {
+            Set<Voice> allVoices = null;
+            try {
+                if (previewTts != null) {
+                    allVoices = previewTts.getVoices();
+                    cachedVoices = allVoices;
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Error querying voices", e);
+            }
+            final Set<Voice> finalVoices = allVoices;
+            runOnUiThread(() -> {
+                if (isFinishing() || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && isDestroyed())) {
+                    return;
+                }
+                displayVoiceSelectionDialog(btnVoice, finalVoices, systemLocale, systemLang);
+            });
+        });
+    }
+
+    private void displayVoiceSelectionDialog(Button btnVoice, Set<Voice> allVoices, Locale systemLocale, String systemLang) {
         if (allVoices == null || allVoices.isEmpty()) {
             Toast.makeText(this, getString(R.string.toast_no_custom_voices), Toast.LENGTH_SHORT).show();
             return;
@@ -1318,59 +1370,80 @@ public class MainActivity extends Activity {
             return;
         }
 
-        previewTts.setSpeechRate(speechRate);
-        previewTts.setPitch(speechPitch);
+        final float currentRate = speechRate;
+        final float currentPitch = speechPitch;
+        final int currentStreamIndex = selectedStreamIndex;
+        final int currentVolume = speechVolume;
+        final String voiceName = selectedVoiceName;
+        final Locale systemLocale = getCurrentSystemLocale();
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            if (!selectedVoiceName.isEmpty()) {
-                Set<Voice> voices = previewTts.getVoices();
-                if (voices != null) {
-                    for (Voice v : voices) {
-                        if (v.getName().equals(selectedVoiceName)) {
-                            previewTts.setVoice(v);
-                            break;
+        bgExecutor.execute(() -> {
+            try {
+                if (previewTts == null || !isPreviewTtsReady) return;
+
+                previewTts.setSpeechRate(currentRate);
+                previewTts.setPitch(currentPitch);
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    if (!voiceName.isEmpty()) {
+                        Set<Voice> voices = cachedVoices;
+                        if (voices == null) {
+                            try {
+                                voices = previewTts.getVoices();
+                                cachedVoices = voices;
+                            } catch (Exception ignored) {}
                         }
-                    }
-                }
-            } else {
-                previewTts.setLanguage(getCurrentSystemLocale());
-            }
-
-            int streamType = getStreamTypeFromIndex(selectedStreamIndex);
-            AudioAttributes.Builder aab = new AudioAttributes.Builder();
-            switch (streamType) {
-                case AudioManager.STREAM_RING:
-                    aab.setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                       .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION);
-                    break;
-                case AudioManager.STREAM_ALARM:
-                    aab.setUsage(AudioAttributes.USAGE_ALARM)
-                       .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION);
-                    break;
-                case AudioManager.STREAM_NOTIFICATION:
-                    aab.setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                       .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION);
-                    break;
-                default:
-                    if (Build.VERSION.SDK_INT >= 26 && streamType == AudioManager.STREAM_ACCESSIBILITY) {
-                        aab.setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY);
+                        if (voices != null) {
+                            for (Voice v : voices) {
+                                if (v.getName().equals(voiceName)) {
+                                    previewTts.setVoice(v);
+                                    break;
+                                }
+                            }
+                        }
                     } else {
-                        aab.setUsage(AudioAttributes.USAGE_MEDIA);
+                        previewTts.setLanguage(systemLocale);
                     }
-                    aab.setContentType(AudioAttributes.CONTENT_TYPE_SPEECH);
-                    break;
+
+                    int streamType = getStreamTypeFromIndex(currentStreamIndex);
+                    AudioAttributes.Builder aab = new AudioAttributes.Builder();
+                    switch (streamType) {
+                        case AudioManager.STREAM_RING:
+                            aab.setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                               .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION);
+                            break;
+                        case AudioManager.STREAM_ALARM:
+                            aab.setUsage(AudioAttributes.USAGE_ALARM)
+                               .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION);
+                            break;
+                        case AudioManager.STREAM_NOTIFICATION:
+                            aab.setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                               .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION);
+                            break;
+                        default:
+                            if (Build.VERSION.SDK_INT >= 26 && streamType == AudioManager.STREAM_ACCESSIBILITY) {
+                                aab.setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY);
+                            } else {
+                                aab.setUsage(AudioAttributes.USAGE_MEDIA);
+                            }
+                            aab.setContentType(AudioAttributes.CONTENT_TYPE_SPEECH);
+                            break;
+                    }
+                    previewTts.setAudioAttributes(aab.build());
+
+                    Bundle params = new Bundle();
+                    params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, streamType);
+                    float vol = Math.max(0.0f, Math.min(1.0f, currentVolume / 100.0f));
+                    params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, vol);
+
+                    previewTts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "PreviewSample");
+                } else {
+                    previewTts.speak(text, TextToSpeech.QUEUE_FLUSH, null);
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Error in speakSample", e);
             }
-            previewTts.setAudioAttributes(aab.build());
-
-            Bundle params = new Bundle();
-            params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, streamType);
-            float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
-            params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, vol);
-
-            previewTts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "PreviewSample");
-        } else {
-            previewTts.speak(text, TextToSpeech.QUEUE_FLUSH, null);
-        }
+        });
     }
 
     public static int getStreamTypeFromIndex(int index) {
@@ -1390,27 +1463,54 @@ public class MainActivity extends Activity {
     }
 
     private void initPreviewTts(String enginePackage, Runnable onReady) {
-        if (previewTts != null) {
-            previewTts.stop();
-            previewTts.shutdown();
-        }
         isPreviewTtsReady = false;
+        cachedVoices = null;
 
-        TextToSpeech.OnInitListener listener = status -> {
-            if (status == TextToSpeech.SUCCESS) {
-                previewTts.setLanguage(getCurrentSystemLocale());
-                isPreviewTtsReady = true;
-                if (onReady != null) {
-                    runOnUiThread(onReady);
-                }
+        bgExecutor.execute(() -> {
+            if (previewTts != null) {
+                try {
+                    previewTts.stop();
+                    previewTts.shutdown();
+                } catch (Exception ignored) {}
+                previewTts = null;
             }
-        };
 
-        if (enginePackage != null && !enginePackage.isEmpty()) {
-            previewTts = new TextToSpeech(this, listener, enginePackage);
-        } else {
-            previewTts = new TextToSpeech(this, listener);
-        }
+            runOnUiThread(() -> {
+                if (isFinishing() || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && isDestroyed())) {
+                    return;
+                }
+                TextToSpeech.OnInitListener listener = status -> {
+                    if (status == TextToSpeech.SUCCESS) {
+                        try {
+                            previewTts.setLanguage(getCurrentSystemLocale());
+                        } catch (Exception ignored) {}
+                        isPreviewTtsReady = true;
+
+                        bgExecutor.execute(() -> {
+                            try {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && previewTts != null) {
+                                    cachedVoices = previewTts.getVoices();
+                                }
+                            } catch (Exception ignored) {}
+                        });
+
+                        if (onReady != null) {
+                            runOnUiThread(onReady);
+                        }
+                    }
+                };
+
+                try {
+                    if (enginePackage != null && !enginePackage.isEmpty()) {
+                        previewTts = new TextToSpeech(MainActivity.this, listener, enginePackage);
+                    } else {
+                        previewTts = new TextToSpeech(MainActivity.this, listener);
+                    }
+                } catch (Exception e) {
+                    Log.e(TAG, "Failed to instantiate preview TextToSpeech", e);
+                }
+            });
+        });
     }
 
     public static boolean is24HourMode(Context context) {
@@ -1651,7 +1751,7 @@ public class MainActivity extends Activity {
 
         editor.putString("app_language", currentLanguage);
 
-        editor.commit();
+        editor.apply();
     }
 
     private void loadPreferences() {
@@ -2031,8 +2131,8 @@ public class MainActivity extends Activity {
 
             if (uri != null) {
                 alarmPreviewPlayer.setDataSource(this, uri);
-                alarmPreviewPlayer.prepare();
-                alarmPreviewPlayer.start();
+                alarmPreviewPlayer.setOnPreparedListener(MediaPlayer::start);
+                alarmPreviewPlayer.prepareAsync();
             }
         } catch (Exception e) {
             stopAlarmPreview();
@@ -2132,7 +2232,7 @@ public class MainActivity extends Activity {
                         // Toggle switch
                         switchAlarm.setOnCheckedChangeListener((btn, isChecked) -> {
                             alarm.setEnabled(isChecked);
-                            AlarmManagerHelper.saveOrUpdateAlarm(MainActivity.this, alarm);
+                            bgExecutor.execute(() -> AlarmManagerHelper.saveOrUpdateAlarm(MainActivity.this, alarm));
                             String msg = isChecked ?
                                     getString(R.string.toast_alarm_saved, alarm.getFormattedTime(MainActivity.this)) :
                                     getString(R.string.toast_alarm_dismissed);
@@ -2820,7 +2920,7 @@ public class MainActivity extends Activity {
                         // Toggle switch
                         switchReminder.setOnCheckedChangeListener((btn, isChecked) -> {
                             reminder.setEnabled(isChecked);
-                            ReminderManagerHelper.saveOrUpdateReminder(MainActivity.this, reminder);
+                            bgExecutor.execute(() -> ReminderManagerHelper.saveOrUpdateReminder(MainActivity.this, reminder));
                             String msg = isChecked ?
                                     getString(R.string.toast_reminder_saved, reminder.getFormattedTime(MainActivity.this)) :
                                     getString(R.string.toast_alarm_dismissed);
@@ -3509,9 +3609,16 @@ public class MainActivity extends Activity {
             timerTickReceiver = null;
         }
         if (previewTts != null) {
-            previewTts.stop();
-            previewTts.shutdown();
+            final TextToSpeech ttsToShutdown = previewTts;
+            previewTts = null;
+            new Thread(() -> {
+                try {
+                    ttsToShutdown.stop();
+                    ttsToShutdown.shutdown();
+                } catch (Exception ignored) {}
+            }).start();
         }
+        bgExecutor.shutdown();
         isDownloadCancelled = true;
         if (downloadThread != null && downloadThread.isAlive()) {
             downloadThread.interrupt();

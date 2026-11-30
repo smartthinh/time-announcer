@@ -357,10 +357,14 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
 
     private void initTts() {
         if (tts != null) {
-            try {
-                tts.stop();
-                tts.shutdown();
-            } catch (Exception ignored) {}
+            final TextToSpeech oldTts = tts;
+            tts = null;
+            new Thread(() -> {
+                try {
+                    oldTts.stop();
+                    oldTts.shutdown();
+                } catch (Exception ignored) {}
+            }).start();
         }
         isTtsReady = false;
 
@@ -888,13 +892,15 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
     @Override
     public void onInit(int status) {
         if (status == TextToSpeech.SUCCESS) {
-            try {
-                tts.setLanguage(getTargetLocale());
-                isTtsReady = true;
-                applyTtsSettings();
-            } catch (Exception e) {
-                Log.e(TAG, "Error initializing TTS language", e);
-            }
+            new Thread(() -> {
+                try {
+                    tts.setLanguage(getTargetLocale());
+                    isTtsReady = true;
+                    applyTtsSettings();
+                } catch (Exception e) {
+                    Log.e(TAG, "Error initializing TTS language", e);
+                }
+            }).start();
         }
     }
 
@@ -966,10 +972,14 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             handler.removeCallbacks(checkTimeRunnable);
         }
         if (tts != null) {
-            try {
-                tts.stop();
-                tts.shutdown();
-            } catch (Exception ignored) {}
+            final TextToSpeech ttsToShutdown = tts;
+            tts = null;
+            new Thread(() -> {
+                try {
+                    ttsToShutdown.stop();
+                    ttsToShutdown.shutdown();
+                } catch (Exception ignored) {}
+            }).start();
         }
         if (wakeLock != null && wakeLock.isHeld()) {
             try {
