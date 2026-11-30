@@ -82,6 +82,30 @@
     <string name="toast_voice_hourly_missing">Hourly audio file not found in voice pack</string>
     <string name="toast_voice_files_missing">Hour or minute audio file not found in voice pack</string>
 
+    <!-- Custom Hourly Reminder Feature Strings -->
+    <string name="btn_custom_reminder">Hourly reminders</string>
+    <string name="reminder_list_title">Hourly Reminders</string>
+    <string name="btn_create_reminder">Create reminder</string>
+    <string name="reminder_list_empty">No reminders yet. Tap \"Create reminder\" to add one.</string>
+    <string name="dialog_reminder_create_title">Create reminder</string>
+    <string name="dialog_reminder_edit_title">Edit reminder</string>
+    <string name="hint_reminder_prefix">Message before time announcement</string>
+    <string name="hint_reminder_suffix">Message after time announcement</string>
+    <string name="reminder_ampm_am">AM</string>
+    <string name="reminder_ampm_pm">PM</string>
+    <string name="label_reminder_ampm">Period (AM / PM):</string>
+    <string name="reminder_minute_note">Note: Minutes from 0 to 59. At least one message (before or after reading the time) is required. This feature is inactive while custom voice announcement is enabled.</string>
+    <string name="toast_reminder_saved">Reminder set for %s</string>
+    <string name="toast_reminder_deleted">Deleted %d reminder(s)</string>
+    <string name="toast_reminder_empty_messages">Please enter a message before or after reading the time (both cannot be empty)</string>
+    <string name="toast_reminder_invalid_minute">Please enter a valid minute (0 - 59)</string>
+    <string name="toast_reminder_invalid_hour_24">Please enter a valid hour (0 - 23)</string>
+    <string name="toast_reminder_invalid_hour_12">Please enter a valid hour (1 - 12)</string>
+    <string name="toast_reminder_duplicate_time">A reminder already exists for this time. Please choose another time.</string>
+    <string name="reminder_prefix_label">Before: %s</string>
+    <string name="reminder_suffix_label">After: %s</string>
+    <string name="reminder_disabled_by_custom_voice">Hourly reminders are currently paused because custom voice announcement is enabled.</string>
+
     <!-- Dialog Titles -->
     <string name="dialog_interval_title">Announcement interval</string>
     <string name="dialog_hours_title">Hours to announce</string>
@@ -149,11 +173,11 @@
     <string name="notification_text">Service is running in background to announce time periodically</string>
 
     <!-- Time speech templates -->
-    <string name="speech_exact_hour">It is now %d o\'clock</string>
-    <string name="speech_hour_minute">It is now %1$d %2$02d</string>
-    <string name="speech_exact_hour_12h">It is now %1$d o\'clock %2$s</string>
-    <string name="speech_hour_minute_12h">It is now %1$d %2$02d %3$s</string>
-    <string name="sample_speech">The time is now 8:30</string>
+    <string name="speech_exact_hour">%d o\'clock</string>
+    <string name="speech_hour_minute">%1$d %2$02d</string>
+    <string name="speech_exact_hour_12h">%1$d o\'clock %2$s</string>
+    <string name="speech_hour_minute_12h">%1$d %2$02d %3$s</string>
+    <string name="sample_speech">8:30</string>
 
     <!-- Alarm Feature Strings -->
     <string name="btn_set_alarm">Set alarm</string>

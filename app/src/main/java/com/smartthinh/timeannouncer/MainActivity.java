@@ -38,6 +38,7 @@ import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
@@ -45,6 +46,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
+import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -105,6 +107,7 @@ public class MainActivity extends Activity {
     // Timer feature
     private static final int REQUEST_CODE_PICK_TIMER_AUDIO = 205;
     private Button btnTimerList;
+    private Button btnReminderList;
     private TimerItem currentEditingTimer;
     private Button currentTimerSoundBtnRef;
     private AlertDialog currentTimerCtrlDialog;
@@ -245,6 +248,7 @@ public class MainActivity extends Activity {
         btnCustomVoice = findViewById(R.id.btnCustomVoice);
         btnAlarmList = findViewById(R.id.btnAlarmList);
         btnTimerList = findViewById(R.id.btnTimerList);
+        btnReminderList = findViewById(R.id.btnReminderList);
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate);
         btnTimeFormat = findViewById(R.id.btnTimeFormat);
         btnLanguage = findViewById(R.id.btnLanguage);
@@ -309,6 +313,7 @@ public class MainActivity extends Activity {
             isCustomVoiceEnabled = isChecked;
             btnCustomVoice.setVisibility((chkAutoSpeak.isChecked() && isChecked) ? View.VISIBLE : View.GONE);
             savePreferences();
+            ReminderManagerHelper.scheduleNextReminder(MainActivity.this);
         });
 
         // Button "Custom voice announcement"
@@ -337,6 +342,12 @@ public class MainActivity extends Activity {
             } else {
                 showTimerListDialog();
             }
+        });
+
+        // Button "Hourly reminders"
+        btnReminderList.setOnClickListener(v -> {
+            checkExactAlarmPermission();
+            showReminderListDialog();
         });
 
         // Receiver for timer countdown ticks and status updates
@@ -419,6 +430,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updateAlarmListButtonVisibility();
+        ReminderManagerHelper.scheduleNextReminder(this);
         if (chkAutoSpeak != null && chkAutoSpeak.isChecked()) {
             startAnnouncerService();
         }
@@ -431,6 +443,7 @@ public class MainActivity extends Activity {
         chkPlaySound.setVisibility(mainVisibility);
         chkAnnounceVibrate.setVisibility(mainVisibility);
         chkCustomVoice.setVisibility(mainVisibility);
+        btnReminderList.setVisibility(mainVisibility);
         btnTtsSettings.setVisibility(View.VISIBLE);
 
         btnInterval.setText(getString(R.string.btn_interval_prefix, selectedInterval));
@@ -1122,7 +1135,7 @@ public class MainActivity extends Activity {
         });
 
         btnAudioStream.setOnClickListener(v -> showAudioStreamDialog(btnAudioStream));
-        btnTestVoice.setOnClickListener(v -> speakSample(getString(R.string.sample_speech)));
+        btnTestVoice.setOnClickListener(v -> speakSample(getCurrentTimeSpeechText()));
 
         builder.setPositiveButton(getString(R.string.btn_save), (dialog, which) -> {
             savePreferences();
@@ -1401,6 +1414,11 @@ public class MainActivity extends Activity {
     }
 
     public static boolean is24HourMode(Context context) {
+        if (context instanceof MainActivity) {
+            String fmt = ((MainActivity) context).selectedTimeFormat;
+            if (TIME_FORMAT_12H.equals(fmt)) return false;
+            if (TIME_FORMAT_24H.equals(fmt)) return true;
+        }
         SharedPreferences prefs = getSafeSharedPreferences(context);
         String format = prefs.getString(PREF_TIME_FORMAT, TIME_FORMAT_SYSTEM);
         if (TIME_FORMAT_12H.equals(format)) {
@@ -1410,6 +1428,51 @@ public class MainActivity extends Activity {
         } else {
             return android.text.format.DateFormat.is24HourFormat(context);
         }
+    }
+
+    public static String formatTimeSpeech(Context context, int hour, int minute, String language) {
+        boolean is24Hour = is24HourMode(context);
+        if (!is24Hour) {
+            int h = hour % 12;
+            if (h == 0) h = 12;
+            if ("vi".equalsIgnoreCase(language)) {
+                String period;
+                if (hour >= 0 && hour < 4) {
+                    period = "đêm";
+                } else if (hour < 11) {
+                    period = "sáng";
+                } else if (hour < 13) {
+                    period = "trưa";
+                } else if (hour < 18) {
+                    period = "chiều";
+                } else {
+                    period = "tối";
+                }
+                if (minute == 0) {
+                    return context.getString(R.string.speech_exact_hour_12h, h, period);
+                } else {
+                    return context.getString(R.string.speech_hour_minute_12h, h, minute, period);
+                }
+            } else {
+                String period = (hour < 12) ? "AM" : "PM";
+                if (minute == 0) {
+                    return context.getString(R.string.speech_exact_hour_12h, h, period);
+                } else {
+                    return context.getString(R.string.speech_hour_minute_12h, h, minute, period);
+                }
+            }
+        } else {
+            if (minute == 0) {
+                return context.getString(R.string.speech_exact_hour, hour);
+            } else {
+                return context.getString(R.string.speech_hour_minute, hour, minute);
+            }
+        }
+    }
+
+    public String getCurrentTimeSpeechText() {
+        Calendar now = Calendar.getInstance();
+        return formatTimeSpeech(this, now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), currentLanguage);
     }
 
     private void updateTimeFormatButtonText() {
@@ -1588,7 +1651,7 @@ public class MainActivity extends Activity {
 
         editor.putString("app_language", currentLanguage);
 
-        editor.apply();
+        editor.commit();
     }
 
     private void loadPreferences() {
@@ -2665,6 +2728,328 @@ public class MainActivity extends Activity {
                 });
             }
         }
+    }
+
+    // ==================== HOURLY REMINDER IMPLEMENTATION ====================
+
+    private void showReminderListDialog() {
+        View dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_reminder_list, null);
+        final LinearLayout llMultiSelectActions = dialogView.findViewById(R.id.llMultiSelectActions);
+        final Button btnSelectAll = dialogView.findViewById(R.id.btnSelectAll);
+        final Button btnDeleteSelected = dialogView.findViewById(R.id.btnDeleteSelected);
+        final Button btnCancelMultiSelect = dialogView.findViewById(R.id.btnCancelMultiSelect);
+        final Button btnAddReminder = dialogView.findViewById(R.id.btnAddReminderFromList);
+        final TextView txtEmptyReminders = dialogView.findViewById(R.id.txtEmptyReminders);
+        final TextView txtNotice = dialogView.findViewById(R.id.txtReminderCustomVoiceNotice);
+        final LinearLayout llContainer = dialogView.findViewById(R.id.llReminderListContainer);
+        final Button btnClose = dialogView.findViewById(R.id.btnCloseReminderList);
+
+        if (txtNotice != null) {
+            txtNotice.setVisibility(isCustomVoiceEnabled ? View.VISIBLE : View.GONE);
+        }
+
+        final boolean[] isMultiSelectMode = {false};
+        final Set<Long> selectedIds = new HashSet<>();
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.reminder_list_title))
+                .setView(dialogView)
+                .create();
+
+        final Runnable renderList = new Runnable() {
+            @Override
+            public void run() {
+                llContainer.removeAllViews();
+                List<ReminderItem> reminders = ReminderManagerHelper.loadReminders(MainActivity.this);
+
+                if (reminders.isEmpty()) {
+                    txtEmptyReminders.setVisibility(View.VISIBLE);
+                    llMultiSelectActions.setVisibility(View.GONE);
+                    dialogView.findViewById(R.id.llNormalActions).setVisibility(View.VISIBLE);
+                    return;
+                } else {
+                    txtEmptyReminders.setVisibility(View.GONE);
+                }
+
+                if (isMultiSelectMode[0]) {
+                    llMultiSelectActions.setVisibility(View.VISIBLE);
+                    dialogView.findViewById(R.id.llNormalActions).setVisibility(View.GONE);
+                } else {
+                    llMultiSelectActions.setVisibility(View.GONE);
+                    dialogView.findViewById(R.id.llNormalActions).setVisibility(View.VISIBLE);
+                }
+
+                LayoutInflater inflater = LayoutInflater.from(MainActivity.this);
+                for (final ReminderItem reminder : reminders) {
+                    View itemView = inflater.inflate(R.layout.item_reminder, llContainer, false);
+                    LinearLayout llNormal = itemView.findViewById(R.id.llNormalMode);
+                    Button btnReminder = itemView.findViewById(R.id.btnReminderItem);
+                    Switch switchReminder = itemView.findViewById(R.id.switchReminder);
+                    CheckBox chkReminder = itemView.findViewById(R.id.chkReminderItem);
+
+                    StringBuilder label = new StringBuilder();
+                    label.append(reminder.getFormattedTime(MainActivity.this));
+                    if (!reminder.getPrefixMessage().isEmpty()) {
+                        label.append("\n").append(getString(R.string.reminder_prefix_label, reminder.getPrefixMessage()));
+                    }
+                    if (!reminder.getSuffixMessage().isEmpty()) {
+                        label.append("\n").append(getString(R.string.reminder_suffix_label, reminder.getSuffixMessage()));
+                    }
+
+                    if (!isMultiSelectMode[0]) {
+                        llNormal.setVisibility(View.VISIBLE);
+                        chkReminder.setVisibility(View.GONE);
+                        btnReminder.setText(label.toString());
+                        switchReminder.setChecked(reminder.isEnabled());
+
+                        // Click to edit reminder
+                        btnReminder.setOnClickListener(v -> {
+                            dialog.dismiss();
+                            showReminderEditDialog(reminder, true);
+                        });
+
+                        // Long click to switch into multi-select mode
+                        btnReminder.setOnLongClickListener(v -> {
+                            isMultiSelectMode[0] = true;
+                            selectedIds.clear();
+                            selectedIds.add(reminder.getId());
+                            run();
+                            return true;
+                        });
+
+                        // Toggle switch
+                        switchReminder.setOnCheckedChangeListener((btn, isChecked) -> {
+                            reminder.setEnabled(isChecked);
+                            ReminderManagerHelper.saveOrUpdateReminder(MainActivity.this, reminder);
+                            String msg = isChecked ?
+                                    getString(R.string.toast_reminder_saved, reminder.getFormattedTime(MainActivity.this)) :
+                                    getString(R.string.toast_alarm_dismissed);
+                            Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+                        });
+                    } else {
+                        llNormal.setVisibility(View.GONE);
+                        chkReminder.setVisibility(View.VISIBLE);
+                        chkReminder.setText(label.toString());
+                        chkReminder.setChecked(selectedIds.contains(reminder.getId()));
+
+                        chkReminder.setOnCheckedChangeListener((btn, isChecked) -> {
+                            if (isChecked) {
+                                selectedIds.add(reminder.getId());
+                            } else {
+                                selectedIds.remove(reminder.getId());
+                            }
+                        });
+                    }
+
+                    llContainer.addView(itemView);
+                }
+            }
+        };
+
+        btnSelectAll.setOnClickListener(v -> {
+            List<ReminderItem> reminders = ReminderManagerHelper.loadReminders(MainActivity.this);
+            if (selectedIds.size() == reminders.size()) {
+                selectedIds.clear();
+            } else {
+                for (ReminderItem r : reminders) {
+                    selectedIds.add(r.getId());
+                }
+            }
+            renderList.run();
+        });
+
+        btnDeleteSelected.setOnClickListener(v -> {
+            if (selectedIds.isEmpty()) return;
+            int count = selectedIds.size();
+            ReminderManagerHelper.deleteReminders(MainActivity.this, new ArrayList<>(selectedIds));
+            selectedIds.clear();
+            isMultiSelectMode[0] = false;
+            renderList.run();
+            Toast.makeText(MainActivity.this, getString(R.string.toast_reminder_deleted, count), Toast.LENGTH_SHORT).show();
+        });
+
+        btnCancelMultiSelect.setOnClickListener(v -> {
+            isMultiSelectMode[0] = false;
+            selectedIds.clear();
+            renderList.run();
+        });
+
+        btnAddReminder.setOnClickListener(v -> {
+            dialog.dismiss();
+            showReminderEditDialog(null, false);
+        });
+
+        btnClose.setOnClickListener(v -> dialog.dismiss());
+
+        renderList.run();
+        dialog.show();
+    }
+
+    private void showReminderEditDialog(final ReminderItem currentReminder, final boolean isEditMode) {
+        View dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_reminder_edit, null);
+        final EditText edtPrefix = dialogView.findViewById(R.id.edtReminderPrefix);
+        final EditText edtHour = dialogView.findViewById(R.id.edtReminderHour);
+        final EditText edtMinute = dialogView.findViewById(R.id.edtReminderMinute);
+        final LinearLayout llAmPmContainer = dialogView.findViewById(R.id.llReminderAmPmContainer);
+        final Spinner spnAmPm = dialogView.findViewById(R.id.spnReminderAmPm);
+        final EditText edtSuffix = dialogView.findViewById(R.id.edtReminderSuffix);
+        final Button btnCancel = dialogView.findViewById(R.id.btnCancelReminderEdit);
+        final Button btnSave = dialogView.findViewById(R.id.btnSaveReminderEdit);
+
+        final boolean is24Hour = is24HourMode(this);
+
+        String[] amPmOptions = {
+                getString(R.string.reminder_ampm_am),
+                getString(R.string.reminder_ampm_pm)
+        };
+        ArrayAdapter<String> amPmAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, amPmOptions);
+        amPmAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spnAmPm.setAdapter(amPmAdapter);
+
+        if (is24Hour) {
+            edtHour.setHint(getString(R.string.hint_hour) + " (0-23)");
+            if (llAmPmContainer != null) llAmPmContainer.setVisibility(View.GONE);
+            spnAmPm.setVisibility(View.GONE);
+        } else {
+            edtHour.setHint(getString(R.string.hint_hour) + " (1-12)");
+            if (llAmPmContainer != null) llAmPmContainer.setVisibility(View.VISIBLE);
+            spnAmPm.setVisibility(View.VISIBLE);
+        }
+
+        if (isEditMode && currentReminder != null) {
+            edtPrefix.setText(currentReminder.getPrefixMessage());
+            edtSuffix.setText(currentReminder.getSuffixMessage());
+            int h = currentReminder.getHour();
+            if (is24Hour) {
+                edtHour.setText(String.format(Locale.US, "%02d", h));
+            } else {
+                int h12 = h % 12;
+                if (h12 == 0) h12 = 12;
+                edtHour.setText(String.format(Locale.US, "%02d", h12));
+                spnAmPm.setSelection(h < 12 ? 0 : 1);
+            }
+            edtMinute.setText(String.format(Locale.US, "%02d", currentReminder.getMinute()));
+        } else {
+            Calendar now = Calendar.getInstance();
+            int h = now.get(Calendar.HOUR_OF_DAY);
+            int m = now.get(Calendar.MINUTE);
+            if (is24Hour) {
+                edtHour.setText(String.format(Locale.US, "%02d", h));
+            } else {
+                int h12 = h % 12;
+                if (h12 == 0) h12 = 12;
+                edtHour.setText(String.format(Locale.US, "%02d", h12));
+                spnAmPm.setSelection(h < 12 ? 0 : 1);
+            }
+            edtMinute.setText(String.format(Locale.US, "%02d", m));
+        }
+
+        final AlertDialog editDialog = new AlertDialog.Builder(this)
+                .setTitle(isEditMode ? getString(R.string.dialog_reminder_edit_title) : getString(R.string.dialog_reminder_create_title))
+                .setView(dialogView)
+                .setCancelable(false)
+                .create();
+
+        btnCancel.setOnClickListener(v -> {
+            editDialog.dismiss();
+            showReminderListDialog();
+        });
+
+        btnSave.setOnClickListener(v -> {
+            String prefix = edtPrefix.getText() != null ? edtPrefix.getText().toString().trim() : "";
+            String suffix = edtSuffix.getText() != null ? edtSuffix.getText().toString().trim() : "";
+
+            // 1. Validation: both prefix and suffix cannot be empty
+            if (prefix.isEmpty() && suffix.isEmpty()) {
+                Toast.makeText(MainActivity.this, getString(R.string.toast_reminder_empty_messages), Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            // 2. Hour validation
+            String hourStr = edtHour.getText() != null ? edtHour.getText().toString().trim() : "";
+            if (hourStr.isEmpty()) {
+                String msg = is24Hour ? getString(R.string.toast_reminder_invalid_hour_24) : getString(R.string.toast_reminder_invalid_hour_12);
+                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            int rawHour;
+            try {
+                rawHour = Integer.parseInt(hourStr);
+            } catch (NumberFormatException e) {
+                String msg = is24Hour ? getString(R.string.toast_reminder_invalid_hour_24) : getString(R.string.toast_reminder_invalid_hour_12);
+                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            int finalHour;
+            if (is24Hour) {
+                if (rawHour < 0 || rawHour > 23) {
+                    Toast.makeText(MainActivity.this, getString(R.string.toast_reminder_invalid_hour_24), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                finalHour = rawHour;
+            } else {
+                if (rawHour < 1 || rawHour > 12) {
+                    Toast.makeText(MainActivity.this, getString(R.string.toast_reminder_invalid_hour_12), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                boolean isPm = spnAmPm.getSelectedItemPosition() == 1;
+                if (!isPm) { // AM
+                    finalHour = (rawHour == 12) ? 0 : rawHour;
+                } else { // PM
+                    finalHour = (rawHour == 12) ? 12 : rawHour + 12;
+                }
+            }
+
+            // 3. Minute validation: multiple of 5 required
+            String minStr = edtMinute.getText() != null ? edtMinute.getText().toString().trim() : "";
+            if (minStr.isEmpty()) {
+                Toast.makeText(MainActivity.this, getString(R.string.toast_reminder_invalid_minute), Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            int finalMinute;
+            try {
+                finalMinute = Integer.parseInt(minStr);
+            } catch (NumberFormatException e) {
+                Toast.makeText(MainActivity.this, getString(R.string.toast_reminder_invalid_minute), Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            if (finalMinute < 0 || finalMinute > 59) {
+                Toast.makeText(MainActivity.this, getString(R.string.toast_reminder_invalid_minute), Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            // 4. Duplicate time check
+            List<ReminderItem> allReminders = ReminderManagerHelper.loadReminders(MainActivity.this);
+            for (ReminderItem r : allReminders) {
+                if (isEditMode && currentReminder != null && r.getId() == currentReminder.getId()) {
+                    continue;
+                }
+                if (r.getHour() == finalHour && r.getMinute() == finalMinute) {
+                    Toast.makeText(MainActivity.this, getString(R.string.toast_reminder_duplicate_time), Toast.LENGTH_LONG).show();
+                    return;
+                }
+            }
+
+            // 5. Save or update
+            ReminderItem itemToSave = (isEditMode && currentReminder != null) ? currentReminder : new ReminderItem();
+            itemToSave.setHour(finalHour);
+            itemToSave.setMinute(finalMinute);
+            itemToSave.setPrefixMessage(prefix);
+            itemToSave.setSuffixMessage(suffix);
+            itemToSave.setEnabled(true);
+
+            ReminderManagerHelper.saveOrUpdateReminder(MainActivity.this, itemToSave);
+
+            Toast.makeText(MainActivity.this, getString(R.string.toast_reminder_saved, itemToSave.getFormattedTime(MainActivity.this)), Toast.LENGTH_SHORT).show();
+            editDialog.dismiss();
+            showReminderListDialog();
+        });
+
+        editDialog.show();
     }
 
     // ==================== AUTO UPDATE IMPLEMENTATION ====================

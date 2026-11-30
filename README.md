@@ -22,6 +22,7 @@ The application runs reliably in the background as a foreground service and requ
 - Chime Audio Playback: Optionally play a chime before reading the time. Includes 18 bundled chime sounds and supports picking any custom audio file from your device internal storage.
 - Vibrate with Announcement: Optionally vibrate whenever the time announcement triggers, keeping you informed even in noisy environments or discreet situations.
 - Time Format Selection: Choose between 12-hour format, 24-hour format, or System default (selected by default) via a dedicated main screen button and dialog. Voice announcements and alarm schedules automatically adapt to your chosen format.
+- Custom Hourly Reminders: Schedule personalized reminders at specific hours and minutes (0 to 59) with custom messages spoken before and/or after the periodic time announcement. Full support for both 24-hour format and 12-hour format with AM/PM selection, duplicate time prevention, interactive batch management, and automatic pause while custom voice packs are enabled.
 - Custom Voice Pack Support: Import personalized voice recordings via .zip packages containing `hour`, `hourly`, and `minutes` directories (metadata JSON is optional; the package automatically uses the ZIP file name if JSON is omitted). Enjoy natural and completely seamless (gapless) voice announcements.
 - Countdown Timer:
   - Create and configure timers with custom names, duration in minutes, optional completion message read via TTS, independent sound and vibration controls.

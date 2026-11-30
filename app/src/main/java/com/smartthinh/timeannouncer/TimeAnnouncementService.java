@@ -38,6 +38,8 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
     private static final String TAG = "TimeAnnouncerService";
     private static final String CHANNEL_ID = "TimeAnnouncerChannel";
     public static final String ACTION_ANNOUNCE_NOW = "com.smartthinh.timeannouncer.ACTION_ANNOUNCE_NOW";
+    public static final String ACTION_TRIGGER_REMINDER = "com.smartthinh.timeannouncer.ACTION_TRIGGER_REMINDER";
+    public static final String EXTRA_REMINDER_ID = "reminder_id";
 
     private TextToSpeech tts;
     private boolean isTtsReady = false;
@@ -106,6 +108,21 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             }
         } catch (Exception e) {
             Log.e(TAG, "Failed to send announceNow to TimeAnnouncementService", e);
+        }
+    }
+
+    public static void announceReminder(Context context, long reminderId) {
+        Intent intent = new Intent(context, TimeAnnouncementService.class);
+        intent.setAction(ACTION_TRIGGER_REMINDER);
+        intent.putExtra(EXTRA_REMINDER_ID, reminderId);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to send announceReminder to TimeAnnouncementService", e);
         }
     }
 
@@ -277,6 +294,34 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             scheduleNextAnnouncement(this);
         }
 
+        if (intent != null && ACTION_TRIGGER_REMINDER.equals(intent.getAction())) {
+            if (isCustomVoiceEnabled) {
+                ReminderReceiver.releaseWakeLock();
+                ReminderManagerHelper.scheduleNextReminder(this);
+                return START_STICKY;
+            }
+            long reminderId = intent.getLongExtra(EXTRA_REMINDER_ID, -1);
+            ReminderItem reminder = null;
+            if (reminderId != -1) {
+                reminder = ReminderManagerHelper.getReminderById(this, reminderId);
+            }
+            if (reminder == null) {
+                Calendar cal = Calendar.getInstance();
+                if (cal.get(Calendar.SECOND) >= 55) {
+                    cal.add(Calendar.SECOND, 10);
+                }
+                int h = cal.get(Calendar.HOUR_OF_DAY);
+                int m = cal.get(Calendar.MINUTE);
+                reminder = ReminderManagerHelper.getReminderForTime(this, h, m);
+            }
+            if (reminder != null && reminder.isEnabled()) {
+                performReminderAnnouncement(reminder);
+            } else {
+                ReminderReceiver.releaseWakeLock();
+            }
+            ReminderManagerHelper.scheduleNextReminder(this);
+        }
+
         return START_STICKY;
     }
 
@@ -390,11 +435,13 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
                 @Override
                 public void onDone(String utteranceId) {
                     TimeAnnouncementReceiver.releaseWakeLock();
+                    ReminderReceiver.releaseWakeLock();
                 }
 
                 @Override
                 public void onError(String utteranceId) {
                     TimeAnnouncementReceiver.releaseWakeLock();
+                    ReminderReceiver.releaseWakeLock();
                 }
             });
         } catch (Exception e) {
@@ -409,7 +456,15 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
         int second = calendar.get(Calendar.SECOND);
 
         if (second <= 3 && (minute != lastAnnouncedMinute || hour != lastAnnouncedHour)) {
-            if (hours[hour] && (minute % interval == 0)) {
+            // Check if there is an active reminder for this time (inactive when custom voice is enabled)
+            ReminderItem reminder = isCustomVoiceEnabled ? null : ReminderManagerHelper.getReminderForTime(this, hour, minute);
+            if (reminder != null && reminder.isEnabled()) {
+                performReminderAnnouncement(reminder);
+                ReminderManagerHelper.scheduleNextReminder(this);
+                if (hours[hour] && (minute % interval == 0)) {
+                    scheduleNextAnnouncement(this);
+                }
+            } else if (hours[hour] && (minute % interval == 0)) {
                 performAnnouncement(hour, minute);
                 scheduleNextAnnouncement(this);
             }
@@ -488,6 +543,74 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
                 return;
             }
             speakTimeTts(hour, minute);
+        }
+    }
+
+    private void performReminderAnnouncement(ReminderItem reminder) {
+        if (reminder == null || isCustomVoiceEnabled) {
+            ReminderReceiver.releaseWakeLock();
+            return;
+        }
+        int hour = reminder.getHour();
+        int minute = reminder.getMinute();
+
+        if (hour == lastAnnouncedHour && minute == lastAnnouncedMinute) {
+            ReminderReceiver.releaseWakeLock();
+            return;
+        }
+        lastAnnouncedHour = hour;
+        lastAnnouncedMinute = minute;
+
+        if (isVibrateEnabled) {
+            vibrateAnnouncement();
+        }
+
+        if (!isPlaySoundEnabled || soundPath == null || soundPath.isEmpty()) {
+            speakReminderTts(reminder);
+            return;
+        }
+
+        stopCurrentPlayer();
+
+        try {
+            currentPlayer = new MediaPlayer();
+            MainActivity.applyAudioAttributesToPlayer(currentPlayer, audioStreamIndex);
+
+            if (isCustomSound) {
+                currentPlayer.setDataSource(this, Uri.parse(soundPath));
+            } else {
+                AssetFileDescriptor afd = getAssets().openFd(soundPath);
+                currentPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                afd.close();
+            }
+
+            float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
+            currentPlayer.setVolume(vol, vol);
+
+            currentPlayer.setOnCompletionListener(mp -> {
+                stopCurrentPlayer();
+                speakReminderTts(reminder);
+            });
+
+            currentPlayer.setOnErrorListener((mp, what, extra) -> {
+                stopCurrentPlayer();
+                speakReminderTts(reminder);
+                return true;
+            });
+
+            currentPlayer.prepare();
+            currentPlayer.start();
+
+            handler.postDelayed(() -> {
+                if (currentPlayer != null && currentPlayer.isPlaying()) {
+                    stopCurrentPlayer();
+                    speakReminderTts(reminder);
+                }
+            }, 8000);
+
+        } catch (Exception e) {
+            stopCurrentPlayer();
+            speakReminderTts(reminder);
         }
     }
 
@@ -655,6 +778,77 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
         }
     }
 
+    public String getTimeSpeechText(int hour, int minute) {
+        return MainActivity.formatTimeSpeech(this, hour, minute, appLanguage);
+    }
+
+    private void speakReminderTts(ReminderItem reminder) {
+        if (!isTtsReady || tts == null) {
+            ReminderReceiver.releaseWakeLock();
+            TimeAnnouncementReceiver.releaseWakeLock();
+            return;
+        }
+
+        applyTtsSettings();
+
+        int hour = reminder.getHour();
+        int minute = reminder.getMinute();
+
+        String timeSpeech = getTimeSpeechText(hour, minute);
+        StringBuilder fullSpeech = new StringBuilder();
+
+        String prefix = reminder.getPrefixMessage().trim();
+        if (!prefix.isEmpty()) {
+            fullSpeech.append(prefix);
+            if (!prefix.endsWith(".") && !prefix.endsWith("!") && !prefix.endsWith("?")) {
+                fullSpeech.append(". ");
+            } else {
+                fullSpeech.append(" ");
+            }
+        }
+
+        fullSpeech.append(timeSpeech);
+
+        String suffix = reminder.getSuffixMessage().trim();
+        if (!suffix.isEmpty()) {
+            if (!fullSpeech.toString().endsWith(".") && !fullSpeech.toString().endsWith("!") && !fullSpeech.toString().endsWith("?")) {
+                fullSpeech.append(". ");
+            } else {
+                fullSpeech.append(" ");
+            }
+            fullSpeech.append(suffix);
+        }
+
+        String speech = fullSpeech.toString();
+        int streamType = MainActivity.getStreamTypeFromIndex(audioStreamIndex);
+        float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                Bundle params = new Bundle();
+                params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, streamType);
+                params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, vol);
+                tts.speak(speech, TextToSpeech.QUEUE_FLUSH, params, "ReminderAnnouncement");
+            } else {
+                java.util.HashMap<String, String> params = new java.util.HashMap<>();
+                params.put(TextToSpeech.Engine.KEY_PARAM_STREAM, String.valueOf(streamType));
+                params.put(TextToSpeech.Engine.KEY_PARAM_VOLUME, String.valueOf(vol));
+                tts.speak(speech, TextToSpeech.QUEUE_FLUSH, params);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "TTS speak failed for reminder", e);
+            ReminderReceiver.releaseWakeLock();
+            TimeAnnouncementReceiver.releaseWakeLock();
+        }
+
+        if (handler != null) {
+            handler.postDelayed(() -> {
+                ReminderReceiver.releaseWakeLock();
+                TimeAnnouncementReceiver.releaseWakeLock();
+            }, 15000);
+        }
+    }
+
     private void speakTimeTts(int hour, int minute) {
         if (!isTtsReady || tts == null) {
             TimeAnnouncementReceiver.releaseWakeLock();
@@ -663,44 +857,7 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
 
         applyTtsSettings();
 
-        String speech;
-        boolean is24Hour = MainActivity.is24HourMode(this);
-        if (!is24Hour) {
-            int h = hour % 12;
-            if (h == 0) h = 12;
-            if ("vi".equalsIgnoreCase(appLanguage)) {
-                String period;
-                if (hour >= 0 && hour < 4) {
-                    period = "đêm";
-                } else if (hour < 11) {
-                    period = "sáng";
-                } else if (hour < 13) {
-                    period = "trưa";
-                } else if (hour < 18) {
-                    period = "chiều";
-                } else {
-                    period = "tối";
-                }
-                if (minute == 0) {
-                    speech = getString(R.string.speech_exact_hour_12h_vi, h, period);
-                } else {
-                    speech = getString(R.string.speech_hour_minute_12h_vi, h, minute, period);
-                }
-            } else {
-                String period = (hour < 12) ? "AM" : "PM";
-                if (minute == 0) {
-                    speech = getString(R.string.speech_exact_hour_12h, h, period);
-                } else {
-                    speech = getString(R.string.speech_hour_minute_12h, h, minute, period);
-                }
-            }
-        } else {
-            if (minute == 0) {
-                speech = getString(R.string.speech_exact_hour, hour);
-            } else {
-                speech = getString(R.string.speech_hour_minute, hour, minute);
-            }
-        }
+        String speech = getTimeSpeechText(hour, minute);
 
         int streamType = MainActivity.getStreamTypeFromIndex(audioStreamIndex);
         float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));

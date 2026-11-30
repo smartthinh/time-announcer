@@ -7,6 +7,14 @@ All notable changes, new features, and improvements for **Time Announcer** are d
 ## [Version 1.2] - 2026-11-27
 
 ### Added
+- **Custom Hourly Reminders:** Added scheduled custom time reminders accessible via the "Hourly reminders" ("Lời nhắc theo giờ") button on the main screen:
+  - **Create and Edit Reminders:** Configure prefix message (spoken before the time announcement), hour, minute, and suffix message (spoken after the time announcement).
+  - **Message Validation:** Requires at least one message (before or after) to be entered; prevents both fields from being empty.
+  - **Flexible Minute Scheduling:** Accepts any minute from 0 to 59, allowing reminders to be set at any exact minute.
+  - **Custom Voice Integration:** Reminders are automatically paused when custom voice pack is enabled.
+  - **Duplicate Prevention:** Prevents creating conflicting reminders with duplicate scheduled times.
+  - **12-Hour & 24-Hour Adaptive Support:** In 24-hour mode, accepts 0–23 hours. In 12-hour mode, provides an AM/PM dropdown selector ("AM (Sáng)" / "PM (Chiều/Tối)") with 1–12 hours for intuitive scheduling.
+  - **Interactive Reminder Manager:** View all scheduled reminders, click any item to edit, long-press to enter multi-select mode with "Select all" and "Delete", and easily toggle active status with ON/OFF switches.
 - **Time Format Selection:** Added a dedicated "Time format" button on the main screen. Tapping opens a single-choice dialog with options for 12-hour format, 24-hour format, and System default (selected by default). Time announcements and alarm times dynamically format according to the selected preference.
 - **Countdown Timer:** Added a comprehensive timer feature accessible via the "Timer" button on the main screen:
   - **Create and Configure Timers:** Set timer name, duration in minutes, optional completion message spoken via TTS, sound playback toggle with bundled sounds and device storage audio picker, and vibration toggle.

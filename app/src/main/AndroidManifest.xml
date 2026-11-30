@@ -94,6 +94,11 @@
             android:exported="false" />
 
         <receiver
+            android:name=".ReminderReceiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <receiver
             android:name=".BootReceiver"
             android:directBootAware="true"
             android:enabled="true"

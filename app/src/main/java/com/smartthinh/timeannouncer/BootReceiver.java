@@ -36,6 +36,14 @@ public class BootReceiver extends BroadcastReceiver {
             Log.e(TAG, "Failed to restore TimeAnnouncementService on boot", e);
         }
 
+        // 2b. Reschedule enabled hourly reminders across reboots
+        try {
+            ReminderManagerHelper.scheduleNextReminder(context);
+            Log.d(TAG, "Successfully rescheduled hourly reminders on boot.");
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to reschedule reminders on boot", e);
+        }
+
         // 3. Reschedule running timers across reboots
         try {
             java.util.List<TimerItem> timers = TimerManagerHelper.loadTimers(context);

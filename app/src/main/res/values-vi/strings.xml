@@ -82,6 +82,30 @@
     <string name="toast_voice_hourly_missing">Không tìm thấy tệp âm thanh giờ đúng</string>
     <string name="toast_voice_files_missing">Không tìm thấy tệp âm thanh giờ hoặc phút</string>
 
+    <!-- Custom Hourly Reminder Feature Strings -->
+    <string name="btn_custom_reminder">Lời nhắc theo giờ</string>
+    <string name="reminder_list_title">Lời nhắc theo giờ</string>
+    <string name="btn_create_reminder">Tạo lời nhắc</string>
+    <string name="reminder_list_empty">Chưa có lời nhắc nào. Bấm \"Tạo lời nhắc\" để thêm mới.</string>
+    <string name="dialog_reminder_create_title">Tạo lời nhắc</string>
+    <string name="dialog_reminder_edit_title">Chỉnh sửa lời nhắc</string>
+    <string name="hint_reminder_prefix">Nội dung trước khi đọc giờ</string>
+    <string name="hint_reminder_suffix">Nội dung sau khi đọc giờ</string>
+    <string name="reminder_ampm_am">AM (Sáng)</string>
+    <string name="reminder_ampm_pm">PM (Chiều/Tối)</string>
+    <string name="label_reminder_ampm">Chọn buổi (AM hoặc PM):</string>
+    <string name="reminder_minute_note">Lưu ý: Phút từ 0 đến 59. Bắt buộc phải có nội dung trước hoặc sau khi đọc giờ. Chức năng này sẽ không hoạt động khi bật giọng nói tùy chỉnh.</string>
+    <string name="toast_reminder_saved">Đã lưu lời nhắc lúc %s</string>
+    <string name="toast_reminder_deleted">Đã xóa %d lời nhắc</string>
+    <string name="toast_reminder_empty_messages">Vui lòng nhập nội dung trước hoặc sau khi đọc giờ (không được để trống cả hai)</string>
+    <string name="toast_reminder_invalid_minute">Vui lòng nhập phút hợp lệ (từ 0 đến 59)</string>
+    <string name="toast_reminder_invalid_hour_24">Vui lòng nhập giờ hợp lệ (từ 0 đến 23)</string>
+    <string name="toast_reminder_invalid_hour_12">Vui lòng nhập giờ hợp lệ (từ 1 đến 12)</string>
+    <string name="toast_reminder_duplicate_time">Đã có lời nhắc cho khung giờ này. Vui lòng chọn thời gian khác</string>
+    <string name="reminder_prefix_label">Trước: %s</string>
+    <string name="reminder_suffix_label">Sau: %s</string>
+    <string name="reminder_disabled_by_custom_voice">Lời nhắc theo giờ đang tạm dừng hoạt động do đang bật giọng nói đọc giờ tùy chỉnh.</string>
+
     <!-- Dialog Titles -->
     <string name="dialog_interval_title">Khoảng thời gian báo giờ</string>
     <string name="dialog_hours_title">Những giờ cần thông báo</string>
@@ -149,11 +173,11 @@
     <string name="notification_text">Dịch vụ đang chạy nền để báo giờ định kỳ</string>
 
     <!-- Time speech templates -->
-    <string name="speech_exact_hour">Bây giờ là %d giờ đúng</string>
-    <string name="speech_hour_minute">Bây giờ là %1$d giờ %2$d phút</string>
-    <string name="speech_exact_hour_12h_vi">Bây giờ là %1$d giờ %2$s</string>
-    <string name="speech_hour_minute_12h_vi">Bây giờ là %1$d giờ %2$d phút %3$s</string>
-    <string name="sample_speech">Bây giờ là 8 giờ 30 phút</string>
+    <string name="speech_exact_hour">%d giờ</string>
+    <string name="speech_hour_minute">%1$d giờ %2$d phút</string>
+    <string name="speech_exact_hour_12h">%1$d giờ %2$s</string>
+    <string name="speech_hour_minute_12h">%1$d giờ %2$d phút %3$s</string>
+    <string name="sample_speech">8 giờ 30 phút</string>
 
     <!-- Alarm Feature Strings -->
     <string name="btn_set_alarm">Đặt báo thức</string>
