@@ -25,6 +25,7 @@ import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.RingtoneManager;
+import android.media.audiofx.LoudnessEnhancer;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -177,7 +178,11 @@ public class MainActivity extends Activity {
 
     private TextToSpeech previewTts;
     private boolean isPreviewTtsReady = false;
+    private final TtsVolumeController previewTtsVolumeCtrl = new TtsVolumeController();
     private MediaPlayer previewPlayer;
+    private LoudnessEnhancer previewPlayerEnhancer;
+    private LoudnessEnhancer previewVoiceEnhancer1;
+    private LoudnessEnhancer previewVoiceEnhancer2;
     private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
     private volatile Set<Voice> cachedVoices = null;
     private boolean pendingExactAlarmPrompt = false;
@@ -845,9 +850,10 @@ public class MainActivity extends Activity {
             } else {
                 previewPlayer.setDataSource(this, Uri.parse(item.path));
             }
-            float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
-            previewPlayer.setVolume(vol, vol);
-            previewPlayer.setOnPreparedListener(MediaPlayer::start);
+            previewPlayer.setOnPreparedListener(mp -> {
+                previewPlayerEnhancer = applyVolumeToPlayer(mp, speechVolume);
+                mp.start();
+            });
             previewPlayer.prepareAsync();
         } catch (Exception ignored) {
             stopPreviewSound();
@@ -855,6 +861,8 @@ public class MainActivity extends Activity {
     }
 
     private void stopPreviewSound() {
+        releaseLoudnessEnhancer(previewPlayerEnhancer);
+        previewPlayerEnhancer = null;
         if (previewPlayer != null) {
             try {
                 previewPlayer.stop();
@@ -1012,7 +1020,7 @@ public class MainActivity extends Activity {
         int hour = now.get(Calendar.HOUR_OF_DAY);
         int minute = now.get(Calendar.MINUTE);
 
-        float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
+        final int currentVolume = speechVolume;
 
         bgExecutor.execute(() -> {
             try {
@@ -1025,9 +1033,9 @@ public class MainActivity extends Activity {
                     previewVoicePlayer1 = new MediaPlayer();
                     applyAudioAttributesToPlayer(previewVoicePlayer1, selectedStreamIndex);
                     previewVoicePlayer1.setDataSource(file.getAbsolutePath());
-                    previewVoicePlayer1.setVolume(vol, vol);
                     previewVoicePlayer1.setOnCompletionListener(mp -> stopVoicePreview());
                     previewVoicePlayer1.prepare();
+                    previewVoiceEnhancer1 = applyVolumeToPlayer(previewVoicePlayer1, currentVolume);
                     previewVoicePlayer1.start();
                 } else {
                     File hourFile = CustomVoiceManager.getHourAudioFile(pack.directory, hour);
@@ -1046,20 +1054,24 @@ public class MainActivity extends Activity {
                     previewVoicePlayer1.setDataSource(hourFile.getAbsolutePath());
                     previewVoicePlayer2.setDataSource(minFile.getAbsolutePath());
 
-                    previewVoicePlayer1.setVolume(vol, vol);
-                    previewVoicePlayer2.setVolume(vol, vol);
-
                     previewVoicePlayer1.prepare();
                     previewVoicePlayer2.prepare();
+
+                    previewVoiceEnhancer1 = applyVolumeToPlayer(previewVoicePlayer1, currentVolume);
+                    previewVoiceEnhancer2 = applyVolumeToPlayer(previewVoicePlayer2, currentVolume);
 
                     try {
                         previewVoicePlayer1.setNextMediaPlayer(previewVoicePlayer2);
                         previewVoicePlayer1.setOnCompletionListener(mp -> {
+                            releaseLoudnessEnhancer(previewVoiceEnhancer1);
+                            previewVoiceEnhancer1 = null;
                             try { mp.release(); } catch (Exception ignored) {}
                             previewVoicePlayer1 = null;
                         });
                     } catch (Exception e) {
                         previewVoicePlayer1.setOnCompletionListener(mp -> {
+                            releaseLoudnessEnhancer(previewVoiceEnhancer1);
+                            previewVoiceEnhancer1 = null;
                             try { mp.release(); } catch (Exception ignored) {}
                             previewVoicePlayer1 = null;
                             if (previewVoicePlayer2 != null) {
@@ -1079,6 +1091,10 @@ public class MainActivity extends Activity {
     }
 
     private void stopVoicePreview() {
+        releaseLoudnessEnhancer(previewVoiceEnhancer1);
+        previewVoiceEnhancer1 = null;
+        releaseLoudnessEnhancer(previewVoiceEnhancer2);
+        previewVoiceEnhancer2 = null;
         if (previewVoicePlayer1 != null) {
             try {
                 if (previewVoicePlayer1.isPlaying()) {
@@ -1491,8 +1507,7 @@ public class MainActivity extends Activity {
 
                     Bundle params = new Bundle();
                     params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, streamType);
-                    float vol = Math.max(0.0f, Math.min(1.0f, currentVolume / 100.0f));
-                    params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, vol);
+                    previewTtsVolumeCtrl.applyToBundle(MainActivity.this, params, currentVolume);
 
                     previewTts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "PreviewSample");
                 } else {
@@ -1502,6 +1517,116 @@ public class MainActivity extends Activity {
                 Log.e(TAG, "Error in speakSample", e);
             }
         });
+    }
+
+    /**
+     * Maps slider progress (0..100, default 50) so that 50% equals 100% of the chosen audio stream
+     * (1.0f), 0..49 scales linearly from 0.0f..1.0f, and 51..100 remains 1.0f with audio boost.
+     */
+    public static float getNormalizedVolume(int speechVolume) {
+        if (speechVolume <= 50) {
+            return Math.max(0.0f, Math.min(1.0f, speechVolume / 50.0f));
+        }
+        return 1.0f;
+    }
+
+    /**
+     * Returns LoudnessEnhancer target gain in millibels when speechVolume > 50 (up to +1500 mB = +15 dB).
+     */
+    public static int getBoostGainMb(int speechVolume) {
+        if (speechVolume <= 50) {
+            return 0;
+        }
+        float boostRatio = Math.min(1.0f, (speechVolume - 50) / 50.0f);
+        return Math.round(boostRatio * 1500f);
+    }
+
+    public static LoudnessEnhancer applyVolumeToPlayer(MediaPlayer player, int speechVolume) {
+        if (player == null) return null;
+        float vol = getNormalizedVolume(speechVolume);
+        try {
+            player.setVolume(vol, vol);
+        } catch (Exception ignored) {}
+
+        int boostGainMb = getBoostGainMb(speechVolume);
+        if (boostGainMb > 0) {
+            try {
+                int sessionId = player.getAudioSessionId();
+                if (sessionId > 0) {
+                    LoudnessEnhancer enhancer = new LoudnessEnhancer(sessionId);
+                    enhancer.setTargetGain(boostGainMb);
+                    enhancer.setEnabled(true);
+                    return enhancer;
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "LoudnessEnhancer not supported on MediaPlayer", e);
+            }
+        }
+        return null;
+    }
+
+    public static void releaseLoudnessEnhancer(LoudnessEnhancer enhancer) {
+        if (enhancer != null) {
+            try {
+                enhancer.setEnabled(false);
+            } catch (Exception ignored) {}
+            try {
+                enhancer.release();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    /**
+     * Manages a dedicated audio session ID and LoudnessEnhancer for TextToSpeech amplification above 50%.
+     */
+    public static class TtsVolumeController {
+        private int audioSessionId = 0;
+        private LoudnessEnhancer loudnessEnhancer = null;
+
+        public synchronized void applyToBundle(Context context, Bundle params, int speechVolume) {
+            float vol = getNormalizedVolume(speechVolume);
+            params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, vol);
+
+            int boostGainMb = getBoostGainMb(speechVolume);
+            if (boostGainMb > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                if (audioSessionId <= 0 && context != null) {
+                    AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+                    if (am != null) {
+                        int generated = am.generateAudioSessionId();
+                        if (generated > 0) {
+                            audioSessionId = generated;
+                        }
+                    }
+                }
+                if (audioSessionId > 0) {
+                    params.putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, audioSessionId);
+                    try {
+                        if (loudnessEnhancer == null) {
+                            loudnessEnhancer = new LoudnessEnhancer(audioSessionId);
+                        }
+                        loudnessEnhancer.setTargetGain(boostGainMb);
+                        loudnessEnhancer.setEnabled(true);
+                    } catch (Exception e) {
+                        Log.w(TAG, "LoudnessEnhancer not supported on TTS session", e);
+                        releaseEnhancerOnly();
+                    }
+                }
+            } else {
+                releaseEnhancerOnly();
+            }
+        }
+
+        private void releaseEnhancerOnly() {
+            if (loudnessEnhancer != null) {
+                releaseLoudnessEnhancer(loudnessEnhancer);
+                loudnessEnhancer = null;
+            }
+        }
+
+        public synchronized void release() {
+            releaseEnhancerOnly();
+            audioSessionId = 0;
+        }
     }
 
     public static int getStreamTypeFromIndex(int index) {
@@ -3795,6 +3920,7 @@ public class MainActivity extends Activity {
         stopPreviewSound();
         stopAlarmPreview();
         stopVoicePreview();
+        previewTtsVolumeCtrl.release();
         if (timerTickReceiver != null) {
             try {
                 unregisterReceiver(timerTickReceiver);

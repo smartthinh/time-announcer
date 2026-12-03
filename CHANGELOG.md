@@ -28,6 +28,11 @@ All notable changes, new features, and improvements for **Time Announcer** are d
   - Time announcements and list displays dynamically format according to the selected preference.
 
 ### Changed
+- **Improved Speech Volume & Amplification:**
+  - The default 50% position on the speech volume slider now matches 100% of your selected system audio channel volume directly.
+  - Sliding above 50% amplifies the voice and announcement sound even louder when you need extra volume.
+- **More Reliable Background & Post-Reboot Voice Playback:**
+  - Improved how the app restores and reconnects to your voice engine after restarting your phone or after long idle periods.
 - **Simultaneous Sound & Time Speech:**
   - When announcement sound is enabled, the chime starts playing 500 ms ahead and continues alongside the spoken time or reminder instead of making you wait for the chime to finish first.
 - **Always-Visible Options on Main Screen:**

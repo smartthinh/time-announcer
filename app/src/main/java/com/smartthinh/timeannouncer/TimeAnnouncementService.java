@@ -20,6 +20,7 @@ import android.hardware.SensorManager;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.media.audiofx.LoudnessEnhancer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -91,7 +92,11 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
     private long lastShakeTimestamp = 0;
 
     private MediaPlayer currentPlayer;
+    private LoudnessEnhancer currentPlayerEnhancer;
+    private LoudnessEnhancer nextPlayerEnhancer;
     private MediaPlayer chimePlayer;
+    private LoudnessEnhancer chimePlayerEnhancer;
+    private final MainActivity.TtsVolumeController ttsVolumeCtrl = new MainActivity.TtsVolumeController();
     private Runnable pendingSpeakRunnable;
     private Runnable chimeTimeoutRunnable;
     private Handler handler;
@@ -793,9 +798,6 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
                 afd.close();
             }
 
-            float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
-            player.setVolume(vol, vol);
-
             player.setOnCompletionListener(mp -> {
                 if (chimePlayer == mp) {
                     stopChimePlayerOnly();
@@ -824,6 +826,7 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
                     } catch (Exception ignored) {}
                     return;
                 }
+                chimePlayerEnhancer = MainActivity.applyVolumeToPlayer(mp, speechVolume);
                 mp.start();
 
                 pendingSpeakRunnable = () -> {
@@ -866,6 +869,8 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             handler.removeCallbacks(chimeTimeoutRunnable);
             chimeTimeoutRunnable = null;
         }
+        MainActivity.releaseLoudnessEnhancer(chimePlayerEnhancer);
+        chimePlayerEnhancer = null;
         if (chimePlayer != null) {
             try {
                 if (chimePlayer.isPlaying()) {
@@ -888,6 +893,10 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
     }
 
     private void stopCurrentPlayer() {
+        MainActivity.releaseLoudnessEnhancer(currentPlayerEnhancer);
+        currentPlayerEnhancer = null;
+        MainActivity.releaseLoudnessEnhancer(nextPlayerEnhancer);
+        nextPlayerEnhancer = null;
         if (currentPlayer != null) {
             try {
                 if (currentPlayer.isPlaying()) {
@@ -921,8 +930,6 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
 
             stopCurrentPlayer();
 
-            float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
-
             if (minute == 0) {
                 File exactFile = CustomVoiceManager.getHourlyAudioFile(packDir, hour);
                 if (exactFile == null || !exactFile.exists()) {
@@ -932,7 +939,6 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
                 currentPlayer = new MediaPlayer();
                 MainActivity.applyAudioAttributesToPlayer(currentPlayer, audioStreamIndex);
                 currentPlayer.setDataSource(exactFile.getAbsolutePath());
-                currentPlayer.setVolume(vol, vol);
                 currentPlayer.setOnCompletionListener(mp -> {
                     stopCurrentPlayer();
                     TimeAnnouncementReceiver.releaseWakeLock();
@@ -943,6 +949,7 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
                     return true;
                 });
                 currentPlayer.prepare();
+                currentPlayerEnhancer = MainActivity.applyVolumeToPlayer(currentPlayer, speechVolume);
                 currentPlayer.start();
                 return true;
 
@@ -963,18 +970,20 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
                 player1.setDataSource(hourFile.getAbsolutePath());
                 player2.setDataSource(minFile.getAbsolutePath());
 
-                player1.setVolume(vol, vol);
-                player2.setVolume(vol, vol);
-
                 player1.prepare();
                 player2.prepare();
 
                 currentPlayer = player1;
                 nextPlayer = player2;
+                currentPlayerEnhancer = MainActivity.applyVolumeToPlayer(player1, speechVolume);
+                nextPlayerEnhancer = MainActivity.applyVolumeToPlayer(player2, speechVolume);
 
                 try {
                     player1.setNextMediaPlayer(player2);
                     player1.setOnCompletionListener(mp -> {
+                        MainActivity.releaseLoudnessEnhancer(currentPlayerEnhancer);
+                        currentPlayerEnhancer = nextPlayerEnhancer;
+                        nextPlayerEnhancer = null;
                         try {
                             mp.release();
                         } catch (Exception ignored) {}
@@ -982,6 +991,9 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
                     });
                 } catch (Exception e) {
                     player1.setOnCompletionListener(mp -> {
+                        MainActivity.releaseLoudnessEnhancer(currentPlayerEnhancer);
+                        currentPlayerEnhancer = nextPlayerEnhancer;
+                        nextPlayerEnhancer = null;
                         try {
                             mp.release();
                         } catch (Exception ignored) {}
@@ -1119,16 +1131,16 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
         applyTtsSettings();
 
         int streamType = MainActivity.getStreamTypeFromIndex(audioStreamIndex);
-        float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
 
         int speakResult = TextToSpeech.ERROR;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 Bundle params = new Bundle();
                 params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, streamType);
-                params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, vol);
+                ttsVolumeCtrl.applyToBundle(this, params, speechVolume);
                 speakResult = tts.speak(speech, TextToSpeech.QUEUE_FLUSH, params, utteranceId);
             } else {
+                float vol = MainActivity.getNormalizedVolume(speechVolume);
                 java.util.HashMap<String, String> params = new java.util.HashMap<>();
                 params.put(TextToSpeech.Engine.KEY_PARAM_STREAM, String.valueOf(streamType));
                 params.put(TextToSpeech.Engine.KEY_PARAM_VOLUME, String.valueOf(vol));
@@ -1258,6 +1270,7 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
         }
         stopCurrentPlayer();
         stopChimePlayer();
+        ttsVolumeCtrl.release();
         try {
             Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (vibrator != null) {
