@@ -81,6 +81,9 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
     private long lastShakeTimestamp = 0;
 
     private MediaPlayer currentPlayer;
+    private MediaPlayer chimePlayer;
+    private Runnable pendingSpeakRunnable;
+    private Runnable chimeTimeoutRunnable;
     private Handler handler;
     private Runnable checkTimeRunnable;
     private int lastAnnouncedMinute = -1;
@@ -517,72 +520,12 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
         lastAnnouncedHour = hour;
         lastAnnouncedMinute = minute;
 
-        if (isVibrateEnabled) {
-            vibrateAnnouncement();
-        }
-
-        if (!isPlaySoundEnabled || soundPath == null || soundPath.isEmpty()) {
+        executeAnnouncementWithSound(() -> {
             if (isCustomVoiceEnabled && playCustomVoiceAnnouncement(hour, minute)) {
                 return;
             }
             speakTimeTts(hour, minute);
-            return;
-        }
-
-        stopCurrentPlayer();
-
-        try {
-            currentPlayer = new MediaPlayer();
-            MainActivity.applyAudioAttributesToPlayer(currentPlayer, audioStreamIndex);
-
-            if (isCustomSound) {
-                currentPlayer.setDataSource(this, Uri.parse(soundPath));
-            } else {
-                AssetFileDescriptor afd = getAssets().openFd(soundPath);
-                currentPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
-                afd.close();
-            }
-
-            float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
-            currentPlayer.setVolume(vol, vol);
-
-            currentPlayer.setOnCompletionListener(mp -> {
-                stopCurrentPlayer();
-                if (isCustomVoiceEnabled && playCustomVoiceAnnouncement(hour, minute)) {
-                    return;
-                }
-                speakTimeTts(hour, minute);
-            });
-
-            currentPlayer.setOnErrorListener((mp, what, extra) -> {
-                stopCurrentPlayer();
-                if (isCustomVoiceEnabled && playCustomVoiceAnnouncement(hour, minute)) {
-                    return true;
-                }
-                speakTimeTts(hour, minute);
-                return true;
-            });
-
-            currentPlayer.prepare();
-            currentPlayer.start();
-
-            handler.postDelayed(() -> {
-                if (currentPlayer != null && currentPlayer.isPlaying()) {
-                    stopCurrentPlayer();
-                    if (isCustomVoiceEnabled && playCustomVoiceAnnouncement(hour, minute)) {
-                        return;
-                    }
-                    speakTimeTts(hour, minute);
-                }
-            }, 8000);
-
-        } catch (Exception e) {
-            stopCurrentPlayer();
-            if (isCustomVoiceEnabled && playCustomVoiceAnnouncement(hour, minute)) {
-                return;
-            }
-            speakTimeTts(hour, minute);
-        }
+        });
     }
 
     private float getShakeThreshold(int sensitivity) {
@@ -680,15 +623,11 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
     }
 
     private synchronized void performShakeAnnouncement(int hour, int minute) {
-        if (isVibrateEnabled) {
-            vibrateAnnouncement();
-        }
-
         // Prioritize hourly reminder if one exists and is enabled for this time
         final ReminderItem reminder = (!isCustomVoiceEnabled) ? ReminderManagerHelper.getReminderForTime(this, hour, minute) : null;
         final boolean hasActiveReminder = (reminder != null && reminder.isEnabled());
 
-        Runnable speakAction = () -> {
+        executeAnnouncementWithSound(() -> {
             if (hasActiveReminder) {
                 speakReminderTts(reminder);
             } else {
@@ -697,55 +636,7 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
                 }
                 speakTimeTts(hour, minute);
             }
-        };
-
-        if (!isPlaySoundEnabled || soundPath == null || soundPath.isEmpty()) {
-            speakAction.run();
-            return;
-        }
-
-        stopCurrentPlayer();
-
-        try {
-            currentPlayer = new MediaPlayer();
-            MainActivity.applyAudioAttributesToPlayer(currentPlayer, audioStreamIndex);
-
-            if (isCustomSound) {
-                currentPlayer.setDataSource(this, Uri.parse(soundPath));
-            } else {
-                AssetFileDescriptor afd = getAssets().openFd(soundPath);
-                currentPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
-                afd.close();
-            }
-
-            float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
-            currentPlayer.setVolume(vol, vol);
-
-            currentPlayer.setOnCompletionListener(mp -> {
-                stopCurrentPlayer();
-                speakAction.run();
-            });
-
-            currentPlayer.setOnErrorListener((mp, what, extra) -> {
-                stopCurrentPlayer();
-                speakAction.run();
-                return true;
-            });
-
-            currentPlayer.prepare();
-            currentPlayer.start();
-
-            handler.postDelayed(() -> {
-                if (currentPlayer != null && currentPlayer.isPlaying()) {
-                    stopCurrentPlayer();
-                    speakAction.run();
-                }
-            }, 8000);
-
-        } catch (Exception e) {
-            stopCurrentPlayer();
-            speakAction.run();
-        }
+        });
     }
 
     private synchronized void performReminderAnnouncement(ReminderItem reminder) {
@@ -765,57 +656,136 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
         lastAnnouncedHour = hour;
         lastAnnouncedMinute = minute;
 
+        executeAnnouncementWithSound(() -> speakReminderTts(reminder));
+    }
+
+    /**
+     * Vibrates (if enabled) and plays the selected chime sound (if enabled) 500 ms before starting speech,
+     * allowing the speech to overlap with the chime rather than waiting for the chime to finish.
+     */
+    private void executeAnnouncementWithSound(Runnable speakAction) {
+        if (handler == null) {
+            handler = new Handler(Looper.getMainLooper());
+        }
+
         if (isVibrateEnabled) {
             vibrateAnnouncement();
         }
 
         if (!isPlaySoundEnabled || soundPath == null || soundPath.isEmpty()) {
-            speakReminderTts(reminder);
+            speakAction.run();
             return;
         }
 
-        stopCurrentPlayer();
+        stopChimePlayer();
+
+        final MediaPlayer player = new MediaPlayer();
+        chimePlayer = player;
+        final boolean[] hasSpoken = {false};
 
         try {
-            currentPlayer = new MediaPlayer();
-            MainActivity.applyAudioAttributesToPlayer(currentPlayer, audioStreamIndex);
+            MainActivity.applyAudioAttributesToPlayer(player, audioStreamIndex);
 
             if (isCustomSound) {
-                currentPlayer.setDataSource(this, Uri.parse(soundPath));
+                player.setDataSource(this, Uri.parse(soundPath));
             } else {
                 AssetFileDescriptor afd = getAssets().openFd(soundPath);
-                currentPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                player.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
                 afd.close();
             }
 
             float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
-            currentPlayer.setVolume(vol, vol);
+            player.setVolume(vol, vol);
 
-            currentPlayer.setOnCompletionListener(mp -> {
-                stopCurrentPlayer();
-                speakReminderTts(reminder);
+            player.setOnCompletionListener(mp -> {
+                if (chimePlayer == mp) {
+                    stopChimePlayerOnly();
+                }
             });
 
-            currentPlayer.setOnErrorListener((mp, what, extra) -> {
-                stopCurrentPlayer();
-                speakReminderTts(reminder);
+            player.setOnErrorListener((mp, what, extra) -> {
+                if (chimePlayer == mp) {
+                    stopChimePlayerOnly();
+                    if (!hasSpoken[0]) {
+                        hasSpoken[0] = true;
+                        if (pendingSpeakRunnable != null) {
+                            handler.removeCallbacks(pendingSpeakRunnable);
+                            pendingSpeakRunnable = null;
+                        }
+                        speakAction.run();
+                    }
+                }
                 return true;
             });
 
-            currentPlayer.prepare();
-            currentPlayer.start();
-
-            handler.postDelayed(() -> {
-                if (currentPlayer != null && currentPlayer.isPlaying()) {
-                    stopCurrentPlayer();
-                    speakReminderTts(reminder);
+            player.setOnPreparedListener(mp -> {
+                if (chimePlayer != mp) {
+                    try {
+                        mp.release();
+                    } catch (Exception ignored) {}
+                    return;
                 }
-            }, 8000);
+                mp.start();
+
+                pendingSpeakRunnable = () -> {
+                    pendingSpeakRunnable = null;
+                    if (!hasSpoken[0]) {
+                        hasSpoken[0] = true;
+                        speakAction.run();
+                    }
+                };
+                handler.postDelayed(pendingSpeakRunnable, 500);
+
+                chimeTimeoutRunnable = () -> {
+                    chimeTimeoutRunnable = null;
+                    if (chimePlayer == mp) {
+                        stopChimePlayerOnly();
+                    }
+                };
+                handler.postDelayed(chimeTimeoutRunnable, 8000);
+            });
+
+            player.prepareAsync();
 
         } catch (Exception e) {
-            stopCurrentPlayer();
-            speakReminderTts(reminder);
+            if (chimePlayer == player) {
+                stopChimePlayer();
+            } else {
+                try {
+                    player.release();
+                } catch (Exception ignored) {}
+            }
+            if (!hasSpoken[0]) {
+                hasSpoken[0] = true;
+                speakAction.run();
+            }
         }
+    }
+
+    private void stopChimePlayerOnly() {
+        if (handler != null && chimeTimeoutRunnable != null) {
+            handler.removeCallbacks(chimeTimeoutRunnable);
+            chimeTimeoutRunnable = null;
+        }
+        if (chimePlayer != null) {
+            try {
+                if (chimePlayer.isPlaying()) {
+                    chimePlayer.stop();
+                }
+            } catch (Exception ignored) {}
+            try {
+                chimePlayer.release();
+            } catch (Exception ignored) {}
+            chimePlayer = null;
+        }
+    }
+
+    private void stopChimePlayer() {
+        if (handler != null && pendingSpeakRunnable != null) {
+            handler.removeCallbacks(pendingSpeakRunnable);
+            pendingSpeakRunnable = null;
+        }
+        stopChimePlayerOnly();
     }
 
     private void stopCurrentPlayer() {
@@ -1179,6 +1149,7 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             } catch (Exception ignored) {}
         }
         stopCurrentPlayer();
+        stopChimePlayer();
         try {
             Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (vibrator != null) {
