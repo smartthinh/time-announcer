@@ -48,6 +48,7 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
     private TextToSpeech tts;
     private boolean isTtsReady = false;
 
+    private boolean isAutoSpeakEnabled = false;
     private int interval = 60;
     private boolean[] hours = new boolean[24];
     private String enginePackage = "";
@@ -310,7 +311,7 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             if (reminder != null && reminder.isEnabled()) {
                 performReminderAnnouncement(reminder);
                 ReminderManagerHelper.scheduleNextReminder(this);
-            } else if (hours[hour]) {
+            } else if (isAutoSpeakEnabled && hours[hour]) {
                 performAnnouncement(hour, minute);
             }
             scheduleNextAnnouncement(this);
@@ -349,6 +350,7 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
 
     private void loadSettings() {
         SharedPreferences prefs = MainActivity.getSafeSharedPreferences(this);
+        isAutoSpeakEnabled = prefs.getBoolean("auto_speak", false);
         interval = prefs.getInt("interval", 60);
         for (int i = 0; i < 24; i++) {
             hours[i] = prefs.getBoolean("hour_" + i, true);
@@ -490,10 +492,10 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             if (reminder != null && reminder.isEnabled()) {
                 performReminderAnnouncement(reminder);
                 ReminderManagerHelper.scheduleNextReminder(this);
-                if (hours[hour] && (minute % interval == 0)) {
+                if (isAutoSpeakEnabled && hours[hour] && (minute % interval == 0)) {
                     scheduleNextAnnouncement(this);
                 }
-            } else if (hours[hour] && (minute % interval == 0)) {
+            } else if (isAutoSpeakEnabled && hours[hour] && (minute % interval == 0)) {
                 performAnnouncement(hour, minute);
                 scheduleNextAnnouncement(this);
             }

@@ -343,7 +343,7 @@ public class MainActivity extends Activity {
         // Checkbox "Use custom voice announcement"
         chkCustomVoice.setOnCheckedChangeListener((buttonView, isChecked) -> {
             isCustomVoiceEnabled = isChecked;
-            btnCustomVoice.setVisibility((chkAutoSpeak.isChecked() && isChecked) ? View.VISIBLE : View.GONE);
+            btnCustomVoice.setVisibility(isChecked ? View.VISIBLE : View.GONE);
             savePreferences();
             bgExecutor.execute(() -> ReminderManagerHelper.scheduleNextReminder(MainActivity.this));
         });
@@ -463,8 +463,8 @@ public class MainActivity extends Activity {
         super.onResume();
         updateAlarmListButtonVisibility();
         ReminderManagerHelper.scheduleNextReminder(this);
-        if (chkAutoSpeak != null && chkAutoSpeak.isChecked()) {
-            startAnnouncerService();
+        if ((chkAutoSpeak != null && chkAutoSpeak.isChecked()) || isShakeToSpeakEnabled) {
+            bgExecutor.execute(this::syncAnnouncerServiceState);
         }
     }
 
@@ -472,31 +472,22 @@ public class MainActivity extends Activity {
         int autoSpeakVisibility = isEnabled ? View.VISIBLE : View.GONE;
         btnInterval.setVisibility(autoSpeakVisibility);
         btnHours.setVisibility(autoSpeakVisibility);
-        btnReminderList.setVisibility(autoSpeakVisibility);
 
-        boolean hasAnyAnnounce = isEnabled || (chkShakeToSpeak != null && chkShakeToSpeak.isChecked());
-        int announceConfigVisibility = hasAnyAnnounce ? View.VISIBLE : View.GONE;
-
-        chkPlaySound.setVisibility(announceConfigVisibility);
-        chkAnnounceVibrate.setVisibility(announceConfigVisibility);
-        chkCustomVoice.setVisibility(announceConfigVisibility);
+        chkPlaySound.setVisibility(View.VISIBLE);
+        chkAnnounceVibrate.setVisibility(View.VISIBLE);
+        chkCustomVoice.setVisibility(View.VISIBLE);
         btnTtsSettings.setVisibility(View.VISIBLE);
+        btnReminderList.setVisibility(View.VISIBLE);
 
         btnInterval.setText(getString(R.string.btn_interval_prefix, selectedInterval));
         btnHours.setText(getString(R.string.btn_hours_prefix, countSelectedHours()));
 
-        if (hasAnyAnnounce && isPlaySoundEnabled) {
-            btnSelectSound.setVisibility(View.VISIBLE);
-        } else {
-            btnSelectSound.setVisibility(View.GONE);
-        }
+        btnSelectSound.setVisibility(isPlaySoundEnabled ? View.VISIBLE : View.GONE);
         btnSelectSound.setText(getString(R.string.btn_select_sound_prefix, selectedSoundName));
 
-        if (hasAnyAnnounce && isCustomVoiceEnabled) {
-            btnCustomVoice.setVisibility(View.VISIBLE);
-        } else {
-            btnCustomVoice.setVisibility(View.GONE);
-        }
+        btnCustomVoice.setVisibility(isCustomVoiceEnabled ? View.VISIBLE : View.GONE);
+        btnShakeSensitivity.setVisibility(isShakeToSpeakEnabled ? View.VISIBLE : View.GONE);
+
         updateTimeFormatButtonText();
     }
 

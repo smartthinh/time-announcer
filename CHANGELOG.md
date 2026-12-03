@@ -22,13 +22,14 @@ All notable changes, new features, and improvements for **Time Announcer** are d
   - Supports any minute from 0 to 59 without restrictions.
   - Adaptive 12-hour (with AM/PM selector) and 24-hour format support.
   - Interactive reminder list with individual ON/OFF toggle switches, tap to edit, and long-press multi-select to batch delete.
-  - "Hourly reminders" button on the main screen only appears when "Auto speak time" is enabled.
   - Automatically paused while custom voice packs are active to ensure proper playback.
 - **Time Format Selection:**
   - Added a "Time format" button on the main screen with options for 12-hour format, 24-hour format, and System default.
   - Time announcements and list displays dynamically format according to the selected preference.
 
 ### Changed
+- **Always-Visible Options on Main Screen:**
+  - Sound, vibration, custom voice checkboxes (along with their setup buttons when checked), and the "Hourly reminders" button now remain visible on the main screen even when "Auto speak time" is turned off.
 - **Faster and Smoother Experience:**
   - Tapping buttons, turning options on or off, and testing voices now react instantly and feel much smoother throughout the app.
 - **More Natural and Concise Time Announcements:**
