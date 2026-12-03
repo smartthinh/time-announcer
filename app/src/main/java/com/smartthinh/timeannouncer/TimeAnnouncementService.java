@@ -6,8 +6,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.content.res.AssetFileDescriptor;
@@ -25,6 +27,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.UserManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.speech.tts.TextToSpeech;
@@ -43,10 +46,17 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
     private static final String CHANNEL_ID = "TimeAnnouncerChannel";
     public static final String ACTION_ANNOUNCE_NOW = "com.smartthinh.timeannouncer.ACTION_ANNOUNCE_NOW";
     public static final String ACTION_TRIGGER_REMINDER = "com.smartthinh.timeannouncer.ACTION_TRIGGER_REMINDER";
+    public static final String ACTION_REFRESH_TTS = "com.smartthinh.timeannouncer.ACTION_REFRESH_TTS";
     public static final String EXTRA_REMINDER_ID = "reminder_id";
 
     private TextToSpeech tts;
-    private boolean isTtsReady = false;
+    private volatile boolean isTtsReady = false;
+    private volatile boolean isTtsInitializing = false;
+    private long ttsInitStartTime = 0;
+    private boolean ttsInitializedWhileLocked = false;
+    private int ttsInitRetryCount = 0;
+    private Runnable ttsInitRetryRunnable;
+    private BroadcastReceiver userUnlockReceiver;
 
     private boolean isAutoSpeakEnabled = false;
     private int interval = 60;
@@ -101,6 +111,20 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             }
         } catch (Exception e) {
             Log.e(TAG, "Failed to start TimeAnnouncementService", e);
+        }
+    }
+
+    public static void refreshAfterBootOrUnlock(Context context) {
+        Intent intent = new Intent(context, TimeAnnouncementService.class);
+        intent.setAction(ACTION_REFRESH_TTS);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to refresh TimeAnnouncementService after boot/unlock", e);
         }
     }
 
@@ -250,10 +274,35 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             startForeground(1, notification);
         }
 
-        // 2. Load settings and init TTS
+        // 2. Load settings, handler, and init TTS
+        handler = new Handler(Looper.getMainLooper());
         loadSettings();
         initTts();
         updateShakeSensorState();
+
+        // Listen for device unlock after Direct Boot so third-party TTS engines can bind cleanly
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            userUnlockReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (Intent.ACTION_USER_UNLOCKED.equals(intent.getAction())) {
+                        if (!isTtsReady || tts == null || ttsInitializedWhileLocked) {
+                            Log.d(TAG, "Device unlocked after boot; re-initializing TTS");
+                            ttsInitRetryCount = 0;
+                            initTts();
+                        }
+                    }
+                }
+            };
+            try {
+                IntentFilter unlockFilter = new IntentFilter(Intent.ACTION_USER_UNLOCKED);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    registerReceiver(userUnlockReceiver, unlockFilter, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    registerReceiver(userUnlockReceiver, unlockFilter);
+                }
+            } catch (Exception ignored) {}
+        }
 
         // 3. Keep partial wake lock for reliability
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -265,7 +314,6 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
         }
 
         // 4. Start 1-second check loop for foreground precision
-        handler = new Handler(Looper.getMainLooper());
         checkTimeRunnable = new Runnable() {
             @Override
             public void run() {
@@ -299,9 +347,21 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         loadSettings();
-        new Thread(this::applyTtsSettings).start();
+        if (wakeLock != null && !wakeLock.isHeld()) {
+            try {
+                wakeLock.acquire(24 * 60 * 60 * 1000L);
+            } catch (Exception ignored) {}
+        }
 
-        if (intent != null && ACTION_ANNOUNCE_NOW.equals(intent.getAction())) {
+        String action = (intent != null) ? intent.getAction() : null;
+        if (ACTION_REFRESH_TTS.equals(action) || (!isTtsReady && (!isTtsInitializing || System.currentTimeMillis() - ttsInitStartTime > 6000))) {
+            ttsInitRetryCount = 0;
+            initTts();
+        } else {
+            new Thread(this::applyTtsSettings).start();
+        }
+
+        if (ACTION_ANNOUNCE_NOW.equals(action)) {
             Calendar calendar = Calendar.getInstance();
             if (calendar.get(Calendar.SECOND) >= 55) {
                 calendar.add(Calendar.SECOND, 10);
@@ -385,7 +445,19 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
         appLanguage = prefs.getString("app_language", "en");
     }
 
-    private void initTts() {
+    private boolean isDeviceUnlocked() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            UserManager um = (UserManager) getSystemService(Context.USER_SERVICE);
+            return um == null || um.isUserUnlocked();
+        }
+        return true;
+    }
+
+    private synchronized void initTts() {
+        if (handler != null && ttsInitRetryRunnable != null) {
+            handler.removeCallbacks(ttsInitRetryRunnable);
+            ttsInitRetryRunnable = null;
+        }
         if (tts != null) {
             final TextToSpeech oldTts = tts;
             tts = null;
@@ -397,6 +469,9 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             }).start();
         }
         isTtsReady = false;
+        isTtsInitializing = true;
+        ttsInitStartTime = System.currentTimeMillis();
+        ttsInitializedWhileLocked = !isDeviceUnlocked();
 
         try {
             if (enginePackage != null && !enginePackage.isEmpty()) {
@@ -406,7 +481,26 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             }
         } catch (Exception e) {
             Log.e(TAG, "Failed to instantiate TextToSpeech", e);
+            isTtsInitializing = false;
+            scheduleTtsReinit();
         }
+    }
+
+    private void scheduleTtsReinit() {
+        if (handler == null || ttsInitRetryCount >= 5) return;
+        final long[] delaysMs = {3000L, 6000L, 12000L, 20000L, 30000L};
+        long delay = delaysMs[Math.min(ttsInitRetryCount, delaysMs.length - 1)];
+        ttsInitRetryCount++;
+        if (ttsInitRetryRunnable != null) {
+            handler.removeCallbacks(ttsInitRetryRunnable);
+        }
+        ttsInitRetryRunnable = () -> {
+            ttsInitRetryRunnable = null;
+            if (!isTtsReady && !isTtsInitializing) {
+                initTts();
+            }
+        };
+        handler.postDelayed(ttsInitRetryRunnable, delay);
     }
 
     private Locale getTargetLocale() {
@@ -415,24 +509,29 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
 
     private void applyTtsSettings() {
         if (!isTtsReady || tts == null) return;
+        applyTtsSettingsInternal(tts);
+    }
+
+    private void applyTtsSettingsInternal(TextToSpeech targetTts) {
+        if (targetTts == null) return;
 
         try {
-            tts.setSpeechRate(speechRate);
-            tts.setPitch(speechPitch);
+            targetTts.setSpeechRate(speechRate);
+            targetTts.setPitch(speechPitch);
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 if (!voiceName.isEmpty()) {
-                    Set<Voice> voices = tts.getVoices();
+                    Set<Voice> voices = targetTts.getVoices();
                     if (voices != null) {
                         for (Voice v : voices) {
                             if (v.getName().equals(voiceName)) {
-                                tts.setVoice(v);
+                                targetTts.setVoice(v);
                                 break;
                             }
                         }
                     }
                 } else {
-                    tts.setLanguage(getTargetLocale());
+                    targetTts.setLanguage(getTargetLocale());
                 }
 
                 int streamType = MainActivity.getStreamTypeFromIndex(audioStreamIndex);
@@ -459,10 +558,10 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
                         aab.setContentType(AudioAttributes.CONTENT_TYPE_SPEECH);
                         break;
                 }
-                tts.setAudioAttributes(aab.build());
+                targetTts.setAudioAttributes(aab.build());
             }
 
-            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            targetTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override
                 public void onStart(String utteranceId) {}
 
@@ -957,22 +1056,6 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
     }
 
     private void speakReminderTts(ReminderItem reminder) {
-        speakReminderTtsWithRetry(reminder, 0);
-    }
-
-    private void speakReminderTtsWithRetry(ReminderItem reminder, int retryCount) {
-        if (!isTtsReady || tts == null) {
-            if (retryCount < 10 && handler != null) {
-                handler.postDelayed(() -> speakReminderTtsWithRetry(reminder, retryCount + 1), 250);
-            } else {
-                ReminderReceiver.releaseWakeLock();
-                TimeAnnouncementReceiver.releaseWakeLock();
-            }
-            return;
-        }
-
-        applyTtsSettings();
-
         int hour = reminder.getHour();
         int minute = reminder.getMinute();
 
@@ -1001,92 +1084,111 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
             fullSpeech.append(suffix);
         }
 
-        String speech = fullSpeech.toString();
-        int streamType = MainActivity.getStreamTypeFromIndex(audioStreamIndex);
-        float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                Bundle params = new Bundle();
-                params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, streamType);
-                params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, vol);
-                tts.speak(speech, TextToSpeech.QUEUE_FLUSH, params, "ReminderAnnouncement");
-            } else {
-                java.util.HashMap<String, String> params = new java.util.HashMap<>();
-                params.put(TextToSpeech.Engine.KEY_PARAM_STREAM, String.valueOf(streamType));
-                params.put(TextToSpeech.Engine.KEY_PARAM_VOLUME, String.valueOf(vol));
-                tts.speak(speech, TextToSpeech.QUEUE_FLUSH, params);
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "TTS speak failed for reminder", e);
-            ReminderReceiver.releaseWakeLock();
-            TimeAnnouncementReceiver.releaseWakeLock();
-        }
-
-        if (handler != null) {
-            handler.postDelayed(() -> {
-                ReminderReceiver.releaseWakeLock();
-                TimeAnnouncementReceiver.releaseWakeLock();
-            }, 15000);
-        }
+        speakTextWithRetry(fullSpeech.toString(), "ReminderAnnouncement", true, 0);
     }
 
     private void speakTimeTts(int hour, int minute) {
-        speakTimeTtsWithRetry(hour, minute, 0);
+        String speech = getTimeSpeechText(hour, minute);
+        speakTextWithRetry(speech, "TimeAnnouncement", false, 0);
     }
 
-    private void speakTimeTtsWithRetry(int hour, int minute, int retryCount) {
+    /**
+     * Speaks the given text via TTS, automatically re-initializing TTS if it is unready
+     * or if the bound TTS engine died during sleep/reboot.
+     */
+    private void speakTextWithRetry(String speech, String utteranceId, boolean releaseReminderWakeLock, int retryCount) {
+        if (handler == null) {
+            handler = new Handler(Looper.getMainLooper());
+        }
+
         if (!isTtsReady || tts == null) {
-            if (retryCount < 10 && handler != null) {
-                handler.postDelayed(() -> speakTimeTtsWithRetry(hour, minute, retryCount + 1), 250);
+            if (!isTtsInitializing || System.currentTimeMillis() - ttsInitStartTime > 6000) {
+                initTts();
+            }
+            if (retryCount < 30) {
+                handler.postDelayed(() -> speakTextWithRetry(speech, utteranceId, releaseReminderWakeLock, retryCount + 1), 400);
             } else {
                 TimeAnnouncementReceiver.releaseWakeLock();
+                if (releaseReminderWakeLock) {
+                    ReminderReceiver.releaseWakeLock();
+                }
             }
             return;
         }
 
         applyTtsSettings();
 
-        String speech = getTimeSpeechText(hour, minute);
-
         int streamType = MainActivity.getStreamTypeFromIndex(audioStreamIndex);
         float vol = Math.max(0.0f, Math.min(1.0f, speechVolume / 100.0f));
 
+        int speakResult = TextToSpeech.ERROR;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 Bundle params = new Bundle();
                 params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, streamType);
                 params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, vol);
-                tts.speak(speech, TextToSpeech.QUEUE_FLUSH, params, "TimeAnnouncement");
+                speakResult = tts.speak(speech, TextToSpeech.QUEUE_FLUSH, params, utteranceId);
             } else {
                 java.util.HashMap<String, String> params = new java.util.HashMap<>();
                 params.put(TextToSpeech.Engine.KEY_PARAM_STREAM, String.valueOf(streamType));
                 params.put(TextToSpeech.Engine.KEY_PARAM_VOLUME, String.valueOf(vol));
-                tts.speak(speech, TextToSpeech.QUEUE_FLUSH, params);
+                speakResult = tts.speak(speech, TextToSpeech.QUEUE_FLUSH, params);
             }
         } catch (Exception e) {
-            Log.e(TAG, "TTS speak failed", e);
+            Log.e(TAG, "TTS speak failed for " + utteranceId, e);
+        }
+
+        if (speakResult != TextToSpeech.SUCCESS) {
+            Log.w(TAG, "tts.speak returned error (" + speakResult + "); re-initializing TTS");
+            isTtsReady = false;
+            initTts();
+            if (retryCount < 20) {
+                handler.postDelayed(() -> speakTextWithRetry(speech, utteranceId, releaseReminderWakeLock, retryCount + 1), 500);
+                return;
+            }
             TimeAnnouncementReceiver.releaseWakeLock();
+            if (releaseReminderWakeLock) {
+                ReminderReceiver.releaseWakeLock();
+            }
+            return;
         }
 
         // Safety timeout to guarantee wake lock release if callback is missed
-        if (handler != null) {
-            handler.postDelayed(TimeAnnouncementReceiver::releaseWakeLock, 15000);
-        }
+        handler.postDelayed(() -> {
+            TimeAnnouncementReceiver.releaseWakeLock();
+            if (releaseReminderWakeLock) {
+                ReminderReceiver.releaseWakeLock();
+            }
+        }, 15000);
     }
 
     @Override
     public void onInit(int status) {
         if (status == TextToSpeech.SUCCESS) {
+            final TextToSpeech activeTts = tts;
             new Thread(() -> {
                 try {
-                    tts.setLanguage(getTargetLocale());
-                    isTtsReady = true;
-                    applyTtsSettings();
+                    if (activeTts != null && activeTts == tts) {
+                        activeTts.setLanguage(getTargetLocale());
+                        applyTtsSettingsInternal(activeTts);
+                        isTtsReady = true;
+                        isTtsInitializing = false;
+                        ttsInitRetryCount = 0;
+                    } else {
+                        isTtsInitializing = false;
+                    }
                 } catch (Exception e) {
                     Log.e(TAG, "Error initializing TTS language", e);
+                    isTtsReady = false;
+                    isTtsInitializing = false;
+                    scheduleTtsReinit();
                 }
             }).start();
+        } else {
+            Log.w(TAG, "TTS onInit failed with status: " + status);
+            isTtsReady = false;
+            isTtsInitializing = false;
+            scheduleTtsReinit();
         }
     }
 
@@ -1148,6 +1250,12 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
                 MainActivity.getSafeSharedPreferences(this).unregisterOnSharedPreferenceChangeListener(prefChangeListener);
             } catch (Exception ignored) {}
         }
+        if (userUnlockReceiver != null) {
+            try {
+                unregisterReceiver(userUnlockReceiver);
+            } catch (Exception ignored) {}
+            userUnlockReceiver = null;
+        }
         stopCurrentPlayer();
         stopChimePlayer();
         try {
@@ -1156,8 +1264,13 @@ public class TimeAnnouncementService extends Service implements TextToSpeech.OnI
                 vibrator.cancel();
             }
         } catch (Exception ignored) {}
-        if (handler != null && checkTimeRunnable != null) {
-            handler.removeCallbacks(checkTimeRunnable);
+        if (handler != null) {
+            if (checkTimeRunnable != null) {
+                handler.removeCallbacks(checkTimeRunnable);
+            }
+            if (ttsInitRetryRunnable != null) {
+                handler.removeCallbacks(ttsInitRetryRunnable);
+            }
         }
         if (tts != null) {
             final TextToSpeech ttsToShutdown = tts;

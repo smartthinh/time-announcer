@@ -180,6 +180,8 @@ public class MainActivity extends Activity {
     private MediaPlayer previewPlayer;
     private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
     private volatile Set<Voice> cachedVoices = null;
+    private boolean pendingExactAlarmPrompt = false;
+    private boolean pendingFullScreenPrompt = false;
 
     public static Context updateLocaleContext(Context context, String langCode) {
         Locale locale = new Locale(langCode);
@@ -466,6 +468,20 @@ public class MainActivity extends Activity {
         if ((chkAutoSpeak != null && chkAutoSpeak.isChecked()) || isShakeToSpeakEnabled) {
             bgExecutor.execute(this::syncAnnouncerServiceState);
         }
+        if (pendingExactAlarmPrompt) {
+            pendingExactAlarmPrompt = false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+                if (am != null && !am.canScheduleExactAlarms()) {
+                    checkExactAlarmPermission();
+                    return;
+                }
+            }
+        }
+        if (pendingFullScreenPrompt) {
+            pendingFullScreenPrompt = false;
+            checkFullScreenIntentPermission();
+        }
     }
 
     private void updateUIState(boolean isEnabled) {
@@ -545,8 +561,27 @@ public class MainActivity extends Activity {
     }
 
     private void requestBatteryAndAlarmPermissions() {
-        requestBatteryOptimizationExemption();
-        checkExactAlarmPermission();
+        boolean batteryPrompted = false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                batteryPrompted = true;
+            }
+        }
+        if (batteryPrompted) {
+            pendingExactAlarmPrompt = true;
+            pendingFullScreenPrompt = true;
+            requestBatteryOptimizationExemption();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            if (am != null && !am.canScheduleExactAlarms()) {
+                pendingFullScreenPrompt = true;
+                checkExactAlarmPermission();
+                return;
+            }
+        }
         checkFullScreenIntentPermission();
     }
 
